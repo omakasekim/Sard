@@ -66,7 +66,7 @@ Sard는 순수 Go 표준 라이브러리만으로 구현된 제로 힙 할당 TL
 ## 설치 및 빌드
 
 ```bash
-git clone https://github.com/Aetherx86/Sard.git
+git clone https://github.com/omakasekim/Sard.git
 cd Sard
 go build -o bin/sard ./cmd/sard
 ```

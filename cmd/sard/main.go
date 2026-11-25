@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Aetherx86/Sard/pkg/ja4"
+	"github.com/omakasekim/Sard/pkg/ja4"
 )
 
 const version = "0.2.0"

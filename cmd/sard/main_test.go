@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aetherx86/Sard/pkg/ja4"
+	"github.com/omakasekim/Sard/pkg/ja4"
 )
 
 func buildTestTLSClientHello(sni, alpn string, tls13 bool, ciphers []uint16) []byte {

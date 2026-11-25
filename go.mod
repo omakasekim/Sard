@@ -1,3 +1,3 @@
-module github.com/Aetherx86/Sard
+module github.com/omakasekim/Sard
 
 go 1.23

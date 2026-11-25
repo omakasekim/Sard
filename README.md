@@ -87,7 +87,7 @@ sard -r - -sigs my-signatures.json -alert < capture.pcap
 ## Installation
 
 ```bash
-git clone https://github.com/Aetherx86/Sard.git
+git clone https://github.com/omakasekim/Sard.git
 cd Sard
 go build -o bin/sard ./cmd/sard
 ```
@@ -132,7 +132,7 @@ package main
 
 import (
     "fmt"
-    "github.com/Aetherx86/Sard/pkg/ja4"
+    "github.com/omakasekim/Sard/pkg/ja4"
 )
 
 func main() {
