@@ -1127,3 +1127,32 @@ func BenchmarkShannonEntropy(b *testing.B) {
 		_ = ComputeShannonEntropy(data)
 	}
 }
+
+// BenchmarkFastStreamingLoop measures the per-packet cost of the fast-mode engine on a
+// stream of ClientHello packets spread across 4,096 distinct TCP flows.
+func BenchmarkFastStreamingLoop(b *testing.B) {
+	ciphers := []uint16{0x1301, 0x1302, 0x1303, 0xc02b, 0xc02f}
+	exts := []uint16{0x000b, 0x000a, 0x0023, 0x0017}
+	payload := buildSyntheticClientHello("bench.security.aether", "h2", true, ciphers, exts)
+	engine := NewForensicsEngine("fast")
+	src := net.ParseIP("10.0.0.1").To4()
+	dst := net.ParseIP("198.51.100.20").To4()
+	base := time.Date(2026, 11, 20, 15, 0, 0, 0, time.UTC)
+
+	b.ResetTimer()
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_, isCH := engine.ProcessPacket(&Packet{
+			Timestamp: base.Add(time.Duration(i) * time.Microsecond),
+			SrcIP:     src,
+			DstIP:     dst,
+			SrcPort:   uint16(1024 + i%4096),
+			DstPort:   443,
+			Protocol:  IPProtoTCP,
+			Payload:   payload,
+		})
+		if !isCH {
+			b.Fatal("expected ClientHello event")
+		}
+	}
+}

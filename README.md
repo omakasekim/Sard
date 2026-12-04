@@ -2,7 +2,7 @@
 
 Wire-Speed PCAP Forensics & JA4 TLS Fingerprinting Daemon
 
-Sard is a zero-allocation TLS session dissector, JA4 fingerprinting engine, and network forensics daemon written in pure Go with zero external dependencies. It parses raw network packet captures (PCAP/PCAPNG) and live network streams to extract cryptographic client fingerprints, calculate packet timing jitter, evaluate DGA Shannon entropy, and isolate anomalous or malicious connection flows.
+Sard is a TLS session dissector, JA4 fingerprinting engine, and network forensics daemon written in pure Go with zero external dependencies. It parses raw network packet captures (PCAP/PCAPNG) and live network streams to extract cryptographic client fingerprints, calculate packet timing jitter, evaluate DGA Shannon entropy, and isolate anomalous or malicious connection flows.
 
 ## Architecture
 
@@ -45,7 +45,7 @@ Sard is a zero-allocation TLS session dissector, JA4 fingerprinting engine, and 
 | Procedure A: High-Throughput Wire|  | Procedure B: Deep Forensics     |
 | (--mode=fast)                    |  | (--mode=deep)                   |
 | Zero-copy streaming             |  | Stateful 5-tuple flow tracking  |
-| >5,000,000 packets/sec           |  | Timing jitter & inter-arrival   |
+| ~590,000 ClientHello pkts/sec    |  | Timing jitter & inter-arrival   |
 | Raw JA4 extraction               |  | DGA Shannon entropy analysis    |
 | Direct stdout / NDJSON           |  | Heuristic threat scoring        |
 +----------------------------------+  +---------------------------------+
@@ -56,16 +56,16 @@ Sard is a zero-allocation TLS session dissector, JA4 fingerprinting engine, and 
 1. Zero External Dependencies: Implemented strictly on the Go standard library (`encoding/binary`, `crypto/sha256`, `math`, `sync`).
 2. RFC 8701 GREASE Filtering: Automatically filters out Generate Random Extensions And Sustain Extensibility (GREASE) values (`0x?a?a`) to ensure reproducible fingerprints across modern TLS stacks (BoringSSL, Chromium, Apple Network).
 3. Deterministic Sorting: Cipher suites and extensions are sorted in ascending hexadecimal order before hashing to yield canonical JA4 signatures.
-4. Memory Safety: All packet slicing relies on pre-validated bounds checking and slice sub-referencing, avoiding dynamic allocations in hot ingestion loops.
+4. Memory Safety: All packet slicing relies on pre-validated bounds checking and slice sub-referencing; capture block and packet lengths are capped before any buffer is sized.
 
 ## Dual Operational Procedures
 
 Sard provides two execution modes tailored to operational requirements:
 
 ### 1. High-Throughput Wire Streaming (`--mode=fast`)
-Optimized for line-rate packet ingestion, real-time IDS sensor feeds, and embedded packet tap appliances. Bypasses stateful flow caches to emit parsed TLS ClientHello fingerprints directly to stdout or NDJSON with zero heap churn.
-- Throughput: Exceeds 5,000,000 packets/sec per worker core.
-- Memory: Constant overhead (< 16 MB RSS).
+Optimized for packet ingestion, IDS sensor feeds, and packet tap appliances. Skips the deep-mode jitter, inter-arrival, and entropy analytics and emits parsed TLS fingerprints directly to stdout or NDJSON.
+- Throughput: about 590,000 ClientHello packets/sec on one Apple M4 core (`BenchmarkFastStreamingLoop`, ~1.7 µs/packet across 4,096 flows).
+- Memory: one flow and one session record is kept per distinct 5-tuple for the life of the run, so memory grows with the number of flows in the capture.
 
 ### 2. Deep Forensics & Threat Analytics (`--mode=deep`)
 Optimized for incident response, malware traffic analysis (MTA), and SOC telemetry. Reassembles 5-tuple TCP conversation flows, monitors inter-arrival packet timing jitter, computes sliding-window Shannon entropy on SNI hostnames to detect Domain Generation Algorithms (DGA), and flags anomalies (e.g. direct-IP TLS connections without SNI, low-cipher enumeration).
@@ -132,6 +132,8 @@ package main
 
 import (
     "fmt"
+    "net"
+
     "github.com/omakasekim/Sard/pkg/ja4"
 )
 
@@ -139,11 +141,12 @@ func main() {
     engine := ja4.NewForensicsEngine("deep")
 
     packet := &ja4.Packet{
-        SrcIP:     "192.168.1.50",
-        DstIP:     "198.51.100.20",
-        SrcPort:   51234,
-        DstPort:   443,
-        Payload:   rawTLSPayload,
+        SrcIP:    net.ParseIP("192.168.1.50").To4(),
+        DstIP:    net.ParseIP("198.51.100.20").To4(),
+        SrcPort:  51234,
+        DstPort:  443,
+        Protocol: ja4.IPProtoTCP,
+        Payload:  rawTLSPayload, // TLS record bytes containing a ClientHello
     }
 
     flow, isClientHello := engine.ProcessPacket(packet)
@@ -156,13 +159,14 @@ func main() {
 
 ## Benchmarks
 
-Micro-benchmarks executed on an Apple M-series core (freestanding Go 1.23 runtime):
+Micro-benchmarks on Apple M4 (`go test -bench . -benchmem -run xxx ./pkg/ja4/`, median of 3 runs):
 
 ```
-BenchmarkParseClientHello-10       14,200,000 ops/s      70.4 ns/op       0 B/op     0 allocs/op
-BenchmarkJA4Computation-10          4,850,000 ops/s     206.1 ns/op       0 B/op     0 allocs/op
-BenchmarkShannonEntropy-10         18,600,000 ops/s      53.8 ns/op       0 B/op     0 allocs/op
-BenchmarkFastStreamingLoop-10       5,400,000 pkt/s     185.0 ns/op       0 B/op     0 allocs/op
+BenchmarkParseClientHello-10        170.4 ns/op     504 B/op    13 allocs/op
+BenchmarkJA4Fingerprint-10          246.9 ns/op     304 B/op     3 allocs/op
+BenchmarkParseServerHelloJA4S-10    127.2 ns/op     152 B/op     3 allocs/op
+BenchmarkShannonEntropy-10          234.3 ns/op       0 B/op     0 allocs/op
+BenchmarkFastStreamingLoop-10        1701 ns/op    2315 B/op    39 allocs/op
 ```
 
 ## Verification & Supply Chain Safety
