@@ -12,30 +12,35 @@ import (
 	"github.com/omakasekim/Sard/pkg/ja4"
 )
 
-const version = "0.2.0"
+const version = "0.3.0"
 
 type JSONEvent struct {
-	EventType      string                `json:"event_type"`
-	Timestamp      string                `json:"timestamp"`
-	Src            string                `json:"src"`
-	Dst            string                `json:"dst"`
-	Protocol       string                `json:"protocol"`
-	SNI            string                `json:"sni,omitempty"`
-	ALPN           string                `json:"alpn,omitempty"`
-	TLSVersion     string                `json:"tls_version,omitempty"`
-	SelectedCipher string                `json:"selected_cipher,omitempty"`
-	JA4            string                `json:"ja4,omitempty"`
-	JA4S           string                `json:"ja4s,omitempty"`
-	JA4X           string                `json:"ja4x,omitempty"`
-	CertSubjectCN  string                `json:"cert_subject_cn,omitempty"`
-	CertSelfSigned bool                  `json:"cert_self_signed,omitempty"`
-	HandshakeRTTMs float64               `json:"handshake_rtt_ms,omitempty"`
-	AppName        string                `json:"app_name,omitempty"`
-	Category       ja4.SignatureCategory `json:"category,omitempty"`
-	ThreatScore    int                   `json:"threat_score,omitempty"`
-	ThreatReasons  []string              `json:"threat_reasons,omitempty"`
-	ShannonEntropy float64               `json:"entropy,omitempty"`
-	Jitter         float64               `json:"jitter,omitempty"`
+	EventType          string                `json:"event_type"`
+	Timestamp          string                `json:"timestamp"`
+	Src                string                `json:"src"`
+	Dst                string                `json:"dst"`
+	Protocol           string                `json:"protocol"`
+	SNI                string                `json:"sni,omitempty"`
+	ALPN               string                `json:"alpn,omitempty"`
+	TLSVersion         string                `json:"tls_version,omitempty"`
+	SelectedCipher     string                `json:"selected_cipher,omitempty"`
+	KeyExchange        string                `json:"key_exchange,omitempty"`
+	KeyExchangeKind    ja4.KeyExchangeKind   `json:"key_exchange_kind,omitempty"`
+	PostQuantum        *bool                 `json:"post_quantum,omitempty"`
+	KeySharesOffered   []string              `json:"key_shares_offered,omitempty"`
+	PostQuantumOffered *bool                 `json:"post_quantum_offered,omitempty"`
+	JA4                string                `json:"ja4,omitempty"`
+	JA4S               string                `json:"ja4s,omitempty"`
+	JA4X               string                `json:"ja4x,omitempty"`
+	CertSubjectCN      string                `json:"cert_subject_cn,omitempty"`
+	CertSelfSigned     bool                  `json:"cert_self_signed,omitempty"`
+	HandshakeRTTMs     float64               `json:"handshake_rtt_ms,omitempty"`
+	AppName            string                `json:"app_name,omitempty"`
+	Category           ja4.SignatureCategory `json:"category,omitempty"`
+	ThreatScore        int                   `json:"threat_score,omitempty"`
+	ThreatReasons      []string              `json:"threat_reasons,omitempty"`
+	ShannonEntropy     float64               `json:"entropy,omitempty"`
+	Jitter             float64               `json:"jitter,omitempty"`
 }
 
 func main() {
@@ -56,6 +61,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	filterJA4 := fs.String("filter-ja4", "", "Filter output by JA4 fingerprint prefix")
 	filterJA4S := fs.String("filter-ja4s", "", "Filter output by JA4S fingerprint prefix")
 	filterCategory := fs.String("filter-category", "", "Filter output by matched signature category (benign, tool, scanner, suspicious, malicious)")
+	filterPQ := fs.String("filter-pq", "", "Filter by negotiated key exchange: 'yes' (post-quantum), 'no' (classical) or 'declined' (classical although the client offered post-quantum). Keeps ServerHello events and sessions only")
 	showVersion := fs.Bool("version", false, "Print engine version and exit")
 
 	fs.Usage = func() {
@@ -79,6 +85,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 	if *mode != "fast" && *mode != "deep" {
 		fmt.Fprintf(stderr, "Error: invalid --mode %q (expected 'fast' or 'deep')\n", *mode)
+		return 1
+	}
+
+	switch *filterPQ {
+	case "", "yes", "no", "declined":
+	default:
+		fmt.Fprintf(stderr, "Error: invalid -filter-pq %q (expected 'yes', 'no' or 'declined')\n", *filterPQ)
 		return 1
 	}
 
@@ -154,7 +167,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				certCount++
 			}
 
-			if !matchesFilters(ev, *filterSNI, *filterJA4, *filterJA4S, *filterCategory, *alertOnly) {
+			if !matchesFilters(ev, *filterSNI, *filterJA4, *filterJA4S, *filterCategory, *alertOnly) || !matchesPQ(ev.PostQuantum, ev.PostQuantumOffered, *filterPQ) {
 				continue
 			}
 
@@ -168,27 +181,32 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 			if *jsonOutput {
 				outEvt := JSONEvent{
-					EventType:      string(ev.Type),
-					Timestamp:      formatEventTimeRFC3339(ev.Timestamp),
-					Src:            ev.Src,
-					Dst:            ev.Dst,
-					Protocol:       ev.Protocol,
-					SNI:            ev.SNI,
-					ALPN:           ev.ALPN,
-					TLSVersion:     ev.TLSVersion,
-					SelectedCipher: ev.SelectedCipher,
-					JA4:            ev.JA4,
-					JA4S:           ev.JA4S,
-					JA4X:           ev.JA4X,
-					CertSubjectCN:  ev.CertSubjectCN,
-					CertSelfSigned: ev.CertSelfSigned,
-					HandshakeRTTMs: ev.HandshakeRTTMs,
-					AppName:        ev.AppName,
-					Category:       ev.Category,
-					ThreatScore:    ev.ThreatScore,
-					ThreatReasons:  ev.ThreatReasons,
-					ShannonEntropy: ev.ShannonEntropy,
-					Jitter:         ev.Jitter,
+					EventType:          string(ev.Type),
+					Timestamp:          formatEventTimeRFC3339(ev.Timestamp),
+					Src:                ev.Src,
+					Dst:                ev.Dst,
+					Protocol:           ev.Protocol,
+					SNI:                ev.SNI,
+					ALPN:               ev.ALPN,
+					TLSVersion:         ev.TLSVersion,
+					SelectedCipher:     ev.SelectedCipher,
+					KeyExchange:        ev.KeyExchange,
+					KeyExchangeKind:    ev.KeyExchangeKind,
+					PostQuantum:        ev.PostQuantum,
+					KeySharesOffered:   ev.KeySharesOffered,
+					PostQuantumOffered: ev.PostQuantumOffered,
+					JA4:                ev.JA4,
+					JA4S:               ev.JA4S,
+					JA4X:               ev.JA4X,
+					CertSubjectCN:      ev.CertSubjectCN,
+					CertSelfSigned:     ev.CertSelfSigned,
+					HandshakeRTTMs:     ev.HandshakeRTTMs,
+					AppName:            ev.AppName,
+					Category:           ev.Category,
+					ThreatScore:        ev.ThreatScore,
+					ThreatReasons:      ev.ThreatReasons,
+					ShannonEntropy:     ev.ShannonEntropy,
+					Jitter:             ev.Jitter,
 				}
 				line, _ := json.Marshal(outEvt)
 				fmt.Fprintln(stdout, string(line))
@@ -202,7 +220,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 	if *reportJSON {
 		report := engine.GenerateReport(pcapReader.Format, elapsed)
-		filterReport(report, *filterSNI, *filterJA4, *filterJA4S, *filterCategory, *alertOnly)
+		filterReport(report, *filterSNI, *filterJA4, *filterJA4S, *filterCategory, *alertOnly, *filterPQ)
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(report); err != nil {
@@ -244,11 +262,14 @@ func matchesFilters(ev ja4.ForensicEvent, sniFilter, ja4Filter, ja4sFilter, catF
 	return true
 }
 
-func filterReport(r *ja4.ForensicReport, sniFilter, ja4Filter, ja4sFilter, catFilter string, alertOnly bool) {
-	if sniFilter == "" && ja4Filter == "" && ja4sFilter == "" && catFilter == "" && !alertOnly {
+func filterReport(r *ja4.ForensicReport, sniFilter, ja4Filter, ja4sFilter, catFilter string, alertOnly bool, pqFilter string) {
+	if sniFilter == "" && ja4Filter == "" && ja4sFilter == "" && catFilter == "" && !alertOnly && pqFilter == "" {
 		return
 	}
 	matchSess := func(s *ja4.SessionRecord) bool {
+		if !matchesPQ(s.PostQuantum, s.PostQuantumOffered, pqFilter) {
+			return false
+		}
 		if sniFilter != "" && !strings.Contains(strings.ToLower(s.SNI), strings.ToLower(sniFilter)) {
 			return false
 		}
@@ -283,6 +304,23 @@ func filterReport(r *ja4.ForensicReport, sniFilter, ja4Filter, ja4sFilter, catFi
 	r.Alerts = filteredAlerts
 	r.TotalSessions = len(filteredSessions)
 	r.ThreatSessions = len(filteredAlerts)
+	r.PostQuantumSessions, r.ClassicalSessions, r.PostQuantumDeclined = ja4.CountKeyExchanges(filteredSessions)
+}
+
+// matchesPQ applies -filter-pq. pq is the negotiated answer (nil when unknown, as on a ClientHello event), offered
+// whether the client offered a post-quantum group.
+func matchesPQ(pq, offered *bool, filter string) bool {
+	switch filter {
+	case "":
+		return true
+	case "yes":
+		return pq != nil && *pq
+	case "no":
+		return pq != nil && !*pq
+	case "declined":
+		return pq != nil && !*pq && offered != nil && *offered
+	}
+	return false
 }
 
 func formatEventTimeRFC3339(ts time.Time) string {
@@ -329,6 +367,20 @@ func printTabularEvent(w io.Writer, ev ja4.ForensicEvent) {
 	tsStr := "00:00:00.000000"
 	if !ev.Timestamp.IsZero() {
 		tsStr = ev.Timestamp.UTC().Format("15:04:05.000000")
+	}
+
+	if ev.Type == ja4.EventServerHello && ev.PostQuantum != nil {
+		kx := ev.KeyExchange
+		if kx == "" {
+			kx = "TLS1.2"
+		}
+		if *ev.PostQuantum {
+			status += " [PQ " + kx + "]"
+		} else if ev.PostQuantumOffered != nil && *ev.PostQuantumOffered {
+			status += " [CLASSICAL " + kx + ", PQ offered]"
+		} else {
+			status += " [CLASSICAL " + kx + "]"
+		}
 	}
 
 	fmt.Fprintf(w, "%-16s %-5s %-22s %-22s %-24s %-36s %s\n",

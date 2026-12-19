@@ -94,6 +94,27 @@ python3 .github/scripts/repo_guard.py . --strict
 go test -v -race ./...
 ```
 
+## 0.3.0 변경 사항: 양자 내성 키 교환 탐지
+
+고전적 키 교환(x25519, secp256r1, 유한체 Diffie-Hellman)만으로 보호된 트래픽은 지금 녹화해 두었다가 대규모 양자
+컴퓨터가 등장한 뒤 복호화할 수 있습니다. Sard는 각 TLS 세션이 어떤 키 교환을 사용했는지 보고합니다.
+
+- ServerHello 이벤트: `key_exchange`(서버가 선택한 그룹의 IANA 이름, 예: `X25519MLKEM768`), `key_exchange_kind`
+  (`hybrid`, `post-quantum`, `pre-standard-pq`, `classical`, `unknown`), `post_quantum`. ML-KEM 그룹은 TLS 1.3에만
+  정의되어 있으므로 TLS 1.2 세션은 항상 고전적 키 교환으로 표시됩니다.
+- ClientHello 이벤트: `key_shares_offered`, `post_quantum_offered`. 클라이언트가 양자 내성 그룹을 제안했는데 서버나
+  중간 장비가 거절한 경우를 구분할 수 있습니다.
+- 보고서: `post_quantum_sessions`, `classical_sessions`, `post_quantum_declined`.
+- 표 출력: ServerHello마다 `[PQ X25519MLKEM768]`, `[CLASSICAL x25519]`, `[CLASSICAL x25519, PQ offered]` 표시.
+- `-filter-pq yes|no|declined`: 해당하는 ServerHello 이벤트와 세션만 남깁니다.
+
+테스트는 OpenSSL 3.5로 cloudflare.com과 실제로 주고받은 핸드셰이크(`pkg/ja4/testdata`)를 사용합니다.
+
+```bash
+sard -r capture.pcapng -filter-pq no
+sard -r capture.pcapng -filter-pq declined -report-json
+```
+
 ## 0.2.0 변경 사항
 
 - ServerHello 기반 JA4S, X.509 인증서 기반 JA4X 지문

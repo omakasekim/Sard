@@ -67,6 +67,7 @@ type ClientHelloSummary struct {
 	FilteredExtensions  []uint16
 	SupportedVersions   []uint16
 	SupportedGroups     []uint16
+	KeyShareGroups      []uint16 // groups the client sent a key share for, in wire order, GREASE removed
 	ECPointFormats      []uint8
 	SignatureAlgorithms []uint16
 	GREASECount         int
@@ -327,6 +328,27 @@ func ParseClientHelloBody(ch []byte, recordVersion uint16, transport byte) (*Cli
 							summary.SupportedGroups = append(summary.SupportedGroups, g)
 						}
 					}
+				}
+			}
+
+		case ExtKeyShare:
+			// KeyShareClientHello: client_shares<0..2^16-1>, each entry group(2) || key_exchange<1..2^16-1>.
+			if len(extData) >= 2 {
+				listLen := int(binary.BigEndian.Uint16(extData[0:2]))
+				end := 2 + listLen
+				if end > len(extData) {
+					end = len(extData)
+				}
+				for i := 2; i+4 <= end; {
+					g := binary.BigEndian.Uint16(extData[i : i+2])
+					kLen := int(binary.BigEndian.Uint16(extData[i+2 : i+4]))
+					if i+4+kLen > end {
+						break
+					}
+					if !IsGREASE(g) {
+						summary.KeyShareGroups = append(summary.KeyShareGroups, g)
+					}
+					i += 4 + kLen
 				}
 			}
 

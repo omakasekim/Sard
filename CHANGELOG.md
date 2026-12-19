@@ -5,6 +5,20 @@ All notable changes to Sard will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-20
+
+### Added
+- Post-quantum key exchange detection. ServerHello events, sessions and the JSON outputs report the chosen group
+  by IANA name (`key_exchange`), its kind (`hybrid`, `post-quantum`, `pre-standard-pq`, `classical`, `unknown`) and
+  `post_quantum`; ClientHello events report `key_shares_offered` and `post_quantum_offered`. TLS 1.2 sessions are
+  reported as classical, since the ML-KEM groups are TLS 1.3 only.
+- The ClientHello parser reads the `key_share` extension (bounded, GREASE removed).
+- Report counters `post_quantum_sessions`, `classical_sessions` and `post_quantum_declined` (classical sessions
+  whose client had offered a post-quantum group); filtered reports recount them.
+- `-filter-pq yes|no|declined`, and `[PQ ...]` / `[CLASSICAL ...]` tags in the table view.
+- `ja4.GroupName`, `ja4.GroupKind`, `ja4.IsPostQuantumGroup` and `ja4.CountKeyExchanges` in the library.
+- Tests on real handshakes recorded with OpenSSL 3.5 against cloudflare.com: X25519MLKEM768, x25519 and TLS 1.2.
+
 ## [0.2.0] - 2026-11-20
 
 ### Added

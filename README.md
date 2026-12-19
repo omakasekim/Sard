@@ -84,6 +84,32 @@ sard -r capture.pcap -filter-category scanner -json
 sard -r - -sigs my-signatures.json -alert < capture.pcap
 ```
 
+## Post-Quantum Key Exchange Detection (0.3.0)
+
+Traffic protected only by classical key exchange (x25519, secp256r1, finite-field Diffie-Hellman) can be recorded
+today and decrypted once a large quantum computer exists. Sard reports which key exchange each TLS session used:
+
+- ServerHello events carry `key_exchange` (the group the server chose, by IANA name, such as `X25519MLKEM768`),
+  `key_exchange_kind` (`hybrid`, `post-quantum`, `pre-standard-pq`, `classical` or `unknown`) and `post_quantum`.
+  TLS 1.2 sessions are always classical, because the ML-KEM groups exist only in TLS 1.3.
+- ClientHello events carry `key_shares_offered` and `post_quantum_offered`, so a client that offered a
+  post-quantum group which the server, or a middlebox, then declined shows up as such.
+- The report counts `post_quantum_sessions`, `classical_sessions` and `post_quantum_declined`.
+- The table view tags each ServerHello `[PQ X25519MLKEM768]`, `[CLASSICAL x25519]` or
+  `[CLASSICAL x25519, PQ offered]`.
+- `-filter-pq yes|no|declined` keeps only the matching ServerHello events and sessions.
+
+Groups recognised: X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024 (hybrids), MLKEM512/768/1024, the
+obsolete X25519Kyber768Draft00 and SecP256r1Kyber768Draft00, and the classical curves and FFDHE groups. The tests
+use real handshakes recorded with OpenSSL 3.5 against cloudflare.com (`pkg/ja4/testdata`).
+
+```bash
+# Which sessions in this capture are still exposed to "record now, decrypt later"?
+sard -r capture.pcapng -filter-pq no
+# Clients that asked for post-quantum and did not get it
+sard -r capture.pcapng -filter-pq declined -report-json
+```
+
 ## Installation
 
 ```bash
@@ -121,6 +147,7 @@ go build -o bin/sard ./cmd/sard
 | `--alert` | `false` | Only emit flows with positive threat heuristic scores |
 | `-filter-sni` | `""` | Filter emitted events by SNI substring |
 | `-filter-ja4` | `""` | Filter emitted events by JA4 fingerprint prefix |
+| `-filter-pq` | `""` | Keep ServerHello events and sessions whose key exchange is post-quantum (`yes`), classical (`no`), or classical although the client offered post-quantum (`declined`) |
 | `--version` | `false` | Display engine version and exit |
 
 ## Library API

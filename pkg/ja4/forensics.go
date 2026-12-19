@@ -142,34 +142,38 @@ func (f *FlowRecord) addSignatureMatch(m SignatureMatch) {
 
 // SessionRecord correlates both directions of a TLS conversation (ClientHello + ServerHello + Certificate).
 type SessionRecord struct {
-	Client            string            `json:"client"`
-	Server            string            `json:"server"`
-	Protocol          string            `json:"protocol"`
-	FirstSeen         time.Time         `json:"first_seen"`
-	LastSeen          time.Time         `json:"last_seen"`
-	ClientPackets     uint64            `json:"client_packets"`
-	ServerPackets     uint64            `json:"server_packets"`
-	TotalBytes        uint64            `json:"total_bytes"`
-	SNI               string            `json:"sni,omitempty"`
-	ALPN              string            `json:"alpn,omitempty"`
-	TLSVersion        string            `json:"tls_version,omitempty"`
-	SelectedCipher    string            `json:"selected_cipher,omitempty"`
-	JA4               string            `json:"ja4,omitempty"`
-	JA4Raw            string            `json:"ja4_raw,omitempty"`
-	JA4S              string            `json:"ja4s,omitempty"`
-	JA4X              string            `json:"ja4x,omitempty"`
-	CertSubjectCN     string            `json:"cert_subject_cn,omitempty"`
-	CertIssuerCN      string            `json:"cert_issuer_cn,omitempty"`
-	CertSelfSigned    bool              `json:"cert_self_signed,omitempty"`
-	CertExpired       bool              `json:"cert_expired,omitempty"`
-	CertChainLength   int               `json:"cert_chain_length,omitempty"`
-	HelloRetryRequest bool              `json:"hello_retry_request,omitempty"`
-	HandshakeRTTMs    float64           `json:"handshake_rtt_ms,omitempty"`
-	AppName           string            `json:"app_name,omitempty"`
-	Category          SignatureCategory `json:"category,omitempty"`
-	MatchedSignatures []SignatureMatch  `json:"matched_signatures,omitempty"`
-	ThreatScore       int               `json:"threat_score,omitempty"`
-	ThreatReasons     []string          `json:"threat_reasons,omitempty"`
+	Client             string            `json:"client"`
+	Server             string            `json:"server"`
+	Protocol           string            `json:"protocol"`
+	FirstSeen          time.Time         `json:"first_seen"`
+	LastSeen           time.Time         `json:"last_seen"`
+	ClientPackets      uint64            `json:"client_packets"`
+	ServerPackets      uint64            `json:"server_packets"`
+	TotalBytes         uint64            `json:"total_bytes"`
+	SNI                string            `json:"sni,omitempty"`
+	ALPN               string            `json:"alpn,omitempty"`
+	TLSVersion         string            `json:"tls_version,omitempty"`
+	SelectedCipher     string            `json:"selected_cipher,omitempty"`
+	KeyExchange        string            `json:"key_exchange,omitempty"`
+	KeyExchangeKind    KeyExchangeKind   `json:"key_exchange_kind,omitempty"`
+	PostQuantum        *bool             `json:"post_quantum,omitempty"`
+	PostQuantumOffered *bool             `json:"post_quantum_offered,omitempty"`
+	JA4                string            `json:"ja4,omitempty"`
+	JA4Raw             string            `json:"ja4_raw,omitempty"`
+	JA4S               string            `json:"ja4s,omitempty"`
+	JA4X               string            `json:"ja4x,omitempty"`
+	CertSubjectCN      string            `json:"cert_subject_cn,omitempty"`
+	CertIssuerCN       string            `json:"cert_issuer_cn,omitempty"`
+	CertSelfSigned     bool              `json:"cert_self_signed,omitempty"`
+	CertExpired        bool              `json:"cert_expired,omitempty"`
+	CertChainLength    int               `json:"cert_chain_length,omitempty"`
+	HelloRetryRequest  bool              `json:"hello_retry_request,omitempty"`
+	HandshakeRTTMs     float64           `json:"handshake_rtt_ms,omitempty"`
+	AppName            string            `json:"app_name,omitempty"`
+	Category           SignatureCategory `json:"category,omitempty"`
+	MatchedSignatures  []SignatureMatch  `json:"matched_signatures,omitempty"`
+	ThreatScore        int               `json:"threat_score,omitempty"`
+	ThreatReasons      []string          `json:"threat_reasons,omitempty"`
 
 	clientHelloTime time.Time
 	clientKey       FlowKey
@@ -229,29 +233,37 @@ const (
 
 // ForensicEvent represents a single parsed TLS handshake observation.
 type ForensicEvent struct {
-	Type              ForensicEventType `json:"event_type"`
-	Timestamp         time.Time         `json:"timestamp"`
-	Src               string            `json:"src"`
-	Dst               string            `json:"dst"`
-	Protocol          string            `json:"protocol"`
-	SNI               string            `json:"sni,omitempty"`
-	ALPN              string            `json:"alpn,omitempty"`
-	TLSVersion        string            `json:"tls_version,omitempty"`
-	SelectedCipher    string            `json:"selected_cipher,omitempty"`
-	JA4               string            `json:"ja4,omitempty"`
-	JA4Raw            string            `json:"ja4_raw,omitempty"`
-	JA4S              string            `json:"ja4s,omitempty"`
-	JA4X              string            `json:"ja4x,omitempty"`
-	CertSubjectCN     string            `json:"cert_subject_cn,omitempty"`
-	CertSelfSigned    bool              `json:"cert_self_signed,omitempty"`
-	HandshakeRTTMs    float64           `json:"handshake_rtt_ms,omitempty"`
-	AppName           string            `json:"app_name,omitempty"`
-	Category          SignatureCategory `json:"category,omitempty"`
-	MatchedSignatures []SignatureMatch  `json:"matched_signatures,omitempty"`
-	ThreatScore       int               `json:"threat_score,omitempty"`
-	ThreatReasons     []string          `json:"threat_reasons,omitempty"`
-	ShannonEntropy    float64           `json:"entropy,omitempty"`
-	Jitter            float64           `json:"jitter,omitempty"`
+	Type           ForensicEventType `json:"event_type"`
+	Timestamp      time.Time         `json:"timestamp"`
+	Src            string            `json:"src"`
+	Dst            string            `json:"dst"`
+	Protocol       string            `json:"protocol"`
+	SNI            string            `json:"sni,omitempty"`
+	ALPN           string            `json:"alpn,omitempty"`
+	TLSVersion     string            `json:"tls_version,omitempty"`
+	SelectedCipher string            `json:"selected_cipher,omitempty"`
+	// Key exchange. On a ServerHello: the group the server chose and whether it is post-quantum (TLS 1.2 is
+	// always classical: the ML-KEM groups exist only in TLS 1.3). On a ClientHello: the groups the client sent key
+	// shares for, and whether it offered any post-quantum group at all.
+	KeyExchange        string            `json:"key_exchange,omitempty"`
+	KeyExchangeKind    KeyExchangeKind   `json:"key_exchange_kind,omitempty"`
+	PostQuantum        *bool             `json:"post_quantum,omitempty"`
+	KeySharesOffered   []string          `json:"key_shares_offered,omitempty"`
+	PostQuantumOffered *bool             `json:"post_quantum_offered,omitempty"`
+	JA4                string            `json:"ja4,omitempty"`
+	JA4Raw             string            `json:"ja4_raw,omitempty"`
+	JA4S               string            `json:"ja4s,omitempty"`
+	JA4X               string            `json:"ja4x,omitempty"`
+	CertSubjectCN      string            `json:"cert_subject_cn,omitempty"`
+	CertSelfSigned     bool              `json:"cert_self_signed,omitempty"`
+	HandshakeRTTMs     float64           `json:"handshake_rtt_ms,omitempty"`
+	AppName            string            `json:"app_name,omitempty"`
+	Category           SignatureCategory `json:"category,omitempty"`
+	MatchedSignatures  []SignatureMatch  `json:"matched_signatures,omitempty"`
+	ThreatScore        int               `json:"threat_score,omitempty"`
+	ThreatReasons      []string          `json:"threat_reasons,omitempty"`
+	ShannonEntropy     float64           `json:"entropy,omitempty"`
+	Jitter             float64           `json:"jitter,omitempty"`
 }
 
 // FingerprintCount tracks occurrence counts of an observed fingerprint.
@@ -264,23 +276,28 @@ type FingerprintCount struct {
 
 // ForensicReport summarizes an entire capture analysis run in structured JSON form.
 type ForensicReport struct {
-	CaptureFormat    string             `json:"capture_format"`
-	Mode             string             `json:"mode"`
-	DurationMs       float64            `json:"duration_ms"`
-	TotalPackets     uint64             `json:"total_packets"`
-	TotalBytes       uint64             `json:"total_bytes"`
-	ActiveFlows      int                `json:"active_flows"`
-	TotalSessions    int                `json:"total_sessions"`
-	ClientHelloCount uint64             `json:"client_hello_count"`
-	ServerHelloCount uint64             `json:"server_hello_count"`
-	CertificateCount uint64             `json:"certificate_count"`
-	ThreatSessions   int                `json:"threat_sessions"`
-	TopJA4           []FingerprintCount `json:"top_ja4,omitempty"`
-	TopJA4S          []FingerprintCount `json:"top_ja4s,omitempty"`
-	TopJA4X          []FingerprintCount `json:"top_ja4x,omitempty"`
-	SignatureHits    map[string]int     `json:"signature_hits,omitempty"`
-	Alerts           []*SessionRecord   `json:"alerts,omitempty"`
-	Sessions         []*SessionRecord   `json:"sessions,omitempty"`
+	CaptureFormat    string  `json:"capture_format"`
+	Mode             string  `json:"mode"`
+	DurationMs       float64 `json:"duration_ms"`
+	TotalPackets     uint64  `json:"total_packets"`
+	TotalBytes       uint64  `json:"total_bytes"`
+	ActiveFlows      int     `json:"active_flows"`
+	TotalSessions    int     `json:"total_sessions"`
+	ClientHelloCount uint64  `json:"client_hello_count"`
+	ServerHelloCount uint64  `json:"server_hello_count"`
+	CertificateCount uint64  `json:"certificate_count"`
+	ThreatSessions   int     `json:"threat_sessions"`
+	// Sessions whose ServerHello chose a post-quantum key exchange, a classical one, and the classical ones where
+	// the client had offered a post-quantum group (the server, or something in between, declined it).
+	PostQuantumSessions int                `json:"post_quantum_sessions"`
+	ClassicalSessions   int                `json:"classical_sessions"`
+	PostQuantumDeclined int                `json:"post_quantum_declined"`
+	TopJA4              []FingerprintCount `json:"top_ja4,omitempty"`
+	TopJA4S             []FingerprintCount `json:"top_ja4s,omitempty"`
+	TopJA4X             []FingerprintCount `json:"top_ja4x,omitempty"`
+	SignatureHits       map[string]int     `json:"signature_hits,omitempty"`
+	Alerts              []*SessionRecord   `json:"alerts,omitempty"`
+	Sessions            []*SessionRecord   `json:"sessions,omitempty"`
 }
 
 // ComputeShannonEntropy calculates the Shannon entropy in bits per byte [0.0 - 8.0].
@@ -465,6 +482,8 @@ func (fe *ForensicsEngine) ProcessPacketEvent(pkt *Packet) (*FlowRecord, []Foren
 			sess.JA4Raw = ja4Raw
 			sess.SNI = ch.SNI
 			sess.ALPN = ch.ALPN
+			offered := anyPostQuantum(ch.KeyShareGroups) || anyPostQuantum(ch.SupportedGroups)
+			sess.PostQuantumOffered = boolPtr(offered)
 			if sess.TLSVersion == "" {
 				sess.TLSVersion = tlsVer
 			}
@@ -472,23 +491,25 @@ func (fe *ForensicsEngine) ProcessPacketEvent(pkt *Packet) (*FlowRecord, []Foren
 			fe.evaluateClientHelloThreats(flow, sess, ch, ja4FP)
 
 			events = append(events, ForensicEvent{
-				Type:              EventClientHello,
-				Timestamp:         pkt.Timestamp,
-				Src:               srcAddr,
-				Dst:               dstAddr,
-				Protocol:          protoName(pkt.Protocol),
-				SNI:               flow.SNI,
-				ALPN:              flow.ALPN,
-				TLSVersion:        flow.TLSVersion,
-				JA4:               flow.JA4,
-				JA4Raw:            flow.JA4Raw,
-				AppName:           flow.AppName,
-				Category:          flow.Category,
-				MatchedSignatures: append([]SignatureMatch(nil), flow.MatchedSignatures...),
-				ThreatScore:       flow.ThreatScore,
-				ThreatReasons:     append([]string(nil), flow.ThreatReasons...),
-				ShannonEntropy:    flow.ShannonEntropy,
-				Jitter:            flow.Jitter,
+				Type:               EventClientHello,
+				Timestamp:          pkt.Timestamp,
+				Src:                srcAddr,
+				Dst:                dstAddr,
+				Protocol:           protoName(pkt.Protocol),
+				SNI:                flow.SNI,
+				ALPN:               flow.ALPN,
+				TLSVersion:         flow.TLSVersion,
+				JA4:                flow.JA4,
+				JA4Raw:             flow.JA4Raw,
+				KeySharesOffered:   groupNames(ch.KeyShareGroups),
+				PostQuantumOffered: boolPtr(offered),
+				AppName:            flow.AppName,
+				Category:           flow.Category,
+				MatchedSignatures:  append([]SignatureMatch(nil), flow.MatchedSignatures...),
+				ThreatScore:        flow.ThreatScore,
+				ThreatReasons:      append([]string(nil), flow.ThreatReasons...),
+				ShannonEntropy:     flow.ShannonEntropy,
+				Jitter:             flow.Jitter,
 			})
 
 		case HandshakeTypeServerHello:
@@ -519,6 +540,8 @@ func (fe *ForensicsEngine) ProcessPacketEvent(pkt *Packet) (*FlowRecord, []Foren
 			sess.TLSVersion = tlsVer
 			sess.SelectedCipher = cipherHex
 			sess.HelloRetryRequest = sh.IsHelloRetryRequest
+			kxName, kxKind, kxPQ := serverKeyExchange(sh)
+			sess.KeyExchange, sess.KeyExchangeKind, sess.PostQuantum = kxName, kxKind, kxPQ
 			if sh.ALPN != "" {
 				sess.ALPN = sh.ALPN
 			}
@@ -536,23 +559,27 @@ func (fe *ForensicsEngine) ProcessPacketEvent(pkt *Packet) (*FlowRecord, []Foren
 			fe.evaluateServerHelloThreats(flow, sess, sh, ja4sFP)
 
 			events = append(events, ForensicEvent{
-				Type:              EventServerHello,
-				Timestamp:         pkt.Timestamp,
-				Src:               srcAddr,
-				Dst:               dstAddr,
-				Protocol:          protoName(pkt.Protocol),
-				SNI:               sess.SNI,
-				ALPN:              flow.ALPN,
-				TLSVersion:        flow.TLSVersion,
-				SelectedCipher:    cipherHex,
-				JA4:               sess.JA4,
-				JA4S:              flow.JA4S,
-				HandshakeRTTMs:    flow.HandshakeRTTMs,
-				AppName:           flow.AppName,
-				Category:          flow.Category,
-				MatchedSignatures: append([]SignatureMatch(nil), flow.MatchedSignatures...),
-				ThreatScore:       flow.ThreatScore,
-				ThreatReasons:     append([]string(nil), flow.ThreatReasons...),
+				Type:               EventServerHello,
+				Timestamp:          pkt.Timestamp,
+				Src:                srcAddr,
+				Dst:                dstAddr,
+				Protocol:           protoName(pkt.Protocol),
+				SNI:                sess.SNI,
+				ALPN:               flow.ALPN,
+				TLSVersion:         flow.TLSVersion,
+				SelectedCipher:     cipherHex,
+				KeyExchange:        kxName,
+				KeyExchangeKind:    kxKind,
+				PostQuantum:        kxPQ,
+				PostQuantumOffered: sess.PostQuantumOffered,
+				JA4:                sess.JA4,
+				JA4S:               flow.JA4S,
+				HandshakeRTTMs:     flow.HandshakeRTTMs,
+				AppName:            flow.AppName,
+				Category:           flow.Category,
+				MatchedSignatures:  append([]SignatureMatch(nil), flow.MatchedSignatures...),
+				ThreatScore:        flow.ThreatScore,
+				ThreatReasons:      append([]string(nil), flow.ThreatReasons...),
 			})
 
 		case HandshakeTypeCertificate:
@@ -860,25 +887,29 @@ func (fe *ForensicsEngine) GenerateReport(captureFormat string, elapsed time.Dur
 	if len(sigHits) == 0 {
 		sigHits = nil
 	}
+	pqSessions, classicalSessions, pqDeclined := CountKeyExchanges(sessions)
 
 	return &ForensicReport{
-		CaptureFormat:    captureFormat,
-		Mode:             fe.mode,
-		DurationMs:       float64(elapsed.Microseconds()) / 1000.0,
-		TotalPackets:     fe.totalPackets,
-		TotalBytes:       fe.totalBytes,
-		ActiveFlows:      len(fe.flows),
-		TotalSessions:    len(sessions),
-		ClientHelloCount: fe.clientHelloCount,
-		ServerHelloCount: fe.serverHelloCount,
-		CertificateCount: fe.certificateCount,
-		ThreatSessions:   len(alerts),
-		TopJA4:           fe.rankFingerprints("ja4", ja4Counts, 10),
-		TopJA4S:          fe.rankFingerprints("ja4s", ja4sCounts, 10),
-		TopJA4X:          fe.rankFingerprints("ja4x", ja4xCounts, 10),
-		SignatureHits:    sigHits,
-		Alerts:           alerts,
-		Sessions:         sessions,
+		CaptureFormat:       captureFormat,
+		Mode:                fe.mode,
+		DurationMs:          float64(elapsed.Microseconds()) / 1000.0,
+		TotalPackets:        fe.totalPackets,
+		TotalBytes:          fe.totalBytes,
+		ActiveFlows:         len(fe.flows),
+		TotalSessions:       len(sessions),
+		ClientHelloCount:    fe.clientHelloCount,
+		ServerHelloCount:    fe.serverHelloCount,
+		CertificateCount:    fe.certificateCount,
+		ThreatSessions:      len(alerts),
+		PostQuantumSessions: pqSessions,
+		ClassicalSessions:   classicalSessions,
+		PostQuantumDeclined: pqDeclined,
+		TopJA4:              fe.rankFingerprints("ja4", ja4Counts, 10),
+		TopJA4S:             fe.rankFingerprints("ja4s", ja4sCounts, 10),
+		TopJA4X:             fe.rankFingerprints("ja4x", ja4xCounts, 10),
+		SignatureHits:       sigHits,
+		Alerts:              alerts,
+		Sessions:            sessions,
 	}
 }
 
@@ -917,4 +948,43 @@ func sortSessionsDeterministic(list []*SessionRecord) {
 		}
 		return list[i].Server < list[j].Server
 	})
+}
+
+func boolPtr(b bool) *bool { return &b }
+
+// serverKeyExchange describes the key exchange a ServerHello settled on. In TLS 1.3 that is the key_share group.
+// TLS 1.2 carries its group in ServerKeyExchange, which is not parsed, but it cannot be post-quantum: the ML-KEM
+// groups are defined for TLS 1.3 only. A TLS 1.3 ServerHello without a key_share (pre-shared key only resumption)
+// is reported as unknown.
+func serverKeyExchange(sh *ServerHelloSummary) (string, KeyExchangeKind, *bool) {
+	if sh.EffectiveVersion < 0x0304 {
+		return "", KindClassical, boolPtr(false)
+	}
+	if sh.KeyShareGroup == 0 {
+		return "", "", nil
+	}
+	kind := GroupKind(sh.KeyShareGroup)
+	if kind == KindUnknown {
+		return GroupName(sh.KeyShareGroup), kind, nil
+	}
+	return GroupName(sh.KeyShareGroup), kind, boolPtr(IsPostQuantumGroup(sh.KeyShareGroup))
+}
+
+// CountKeyExchanges counts sessions whose ServerHello chose a post-quantum key exchange, a classical one, and the
+// classical ones where the client had offered a post-quantum group. Sessions without a ServerHello are skipped.
+func CountKeyExchanges(sessions []*SessionRecord) (postQuantum, classical, declined int) {
+	for _, s := range sessions {
+		if s.PostQuantum == nil {
+			continue
+		}
+		if *s.PostQuantum {
+			postQuantum++
+			continue
+		}
+		classical++
+		if s.PostQuantumOffered != nil && *s.PostQuantumOffered {
+			declined++
+		}
+	}
+	return postQuantum, classical, declined
 }
