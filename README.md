@@ -70,6 +70,10 @@ Optimized for packet ingestion, IDS sensor feeds, and packet tap appliances. Ski
 ### 2. Deep Forensics & Threat Analytics (`--mode=deep`)
 Optimized for incident response, malware traffic analysis (MTA), and SOC telemetry. Reassembles 5-tuple TCP conversation flows, monitors inter-arrival packet timing jitter, computes sliding-window Shannon entropy on SNI hostnames to detect Domain Generation Algorithms (DGA), and flags anomalies (e.g. direct-IP TLS connections without SNI, low-cipher enumeration).
 
+## JA4 conformance (0.5.0)
+
+JA4 follows the FoxIO specification (`technical_details/JA4.md` in FoxIO-LLC/ja4). `pkg/ja4/spec_test.go` rebuilds the spec's worked example and checks JA4, JA4_o, JA4_r and JA4_ro against it verbatim. Part A writes `d` whenever the SNI extension is present, even if it holds an IP address, and `i` only when it is absent. Releases before 0.5.0 wrote `i` for an IP-literal SNI, so those fingerprints differ.
+
 ## JA4S, JA4X, PCAP-NG and Signatures (0.2.0)
 
 - JA4S: ServerHello fingerprints, with flags for deprecated TLS versions and weak cipher suites.

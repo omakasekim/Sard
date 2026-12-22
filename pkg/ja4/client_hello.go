@@ -516,6 +516,14 @@ func (s *ClientHelloSummary) ComputeJA4Raw() string {
 	return string(partA[:]) + "_" + formatUint16CSV(sortedCiphers) + "_" + formatJA4PartCInput(extList, s.SignatureAlgorithms)
 }
 
+// ComputeJA4RawOriginal returns the unhashed JA4_ro representation: ciphers
+// and all non-GREASE extensions (SNI and ALPN included) in wire order.
+func (s *ClientHelloSummary) ComputeJA4RawOriginal() string {
+	var partA [10]byte
+	s.writeJA4PartA(partA[:])
+	return string(partA[:]) + "_" + formatUint16CSV(s.FilteredCiphers) + "_" + formatJA4PartCInput(s.FilteredExtensions, s.SignatureAlgorithms)
+}
+
 // ComputeJA4Original returns the JA4_o fingerprint preserving wire order for both ciphers
 // and all non-GREASE extensions (including SNI and ALPN).
 func (s *ClientHelloSummary) ComputeJA4Original() string {
@@ -550,11 +558,19 @@ func (s *ClientHelloSummary) writeJA4PartA(dst []byte) {
 		transport = 't'
 	}
 
-	verStr := formatTLSVersion(s.EffectiveVersion)
+	verStr := formatTLSVersion(s.ja4Version())
 
+	// JA4.md, "SNI" (FoxIO-LLC/ja4): "If the SNI extension (0x0000) exists,
+	// then the destination of the connection is a domain, or "d" in the
+	// fingerprint. If the SNI does not exist, then the destination is an IP
+	// address, or "i"." Only the extension's presence counts, not its value,
+	// so an IP literal in the SNI still gives 'd' (as FoxIO's tools do).
 	dest := byte('i')
-	if s.HasSNI && s.IsDomainSNI {
-		dest = 'd'
+	for _, ext := range s.FilteredExtensions {
+		if ext == ExtServerName {
+			dest = 'd'
+			break
+		}
 	}
 
 	cCount := len(s.FilteredCiphers)
@@ -579,6 +595,37 @@ func (s *ClientHelloSummary) writeJA4PartA(dst []byte) {
 	dst[7] = byte('0' + eCount%10)
 	dst[8] = alpn0
 	dst[9] = alpn1
+}
+
+// ja4Version returns the version JA4 part A reports. JA4.md, "TLS and DTLS
+// Version": "If extension 0x002b exists (supported_versions), then the version
+// is the highest value in the extension. Remember to ignore GREASE values. If
+// the extension doesn't exist, then the TLS version is the value of the
+// Protocol Version." So an unknown value that is the highest (a TLS 1.3 draft
+// such as 0x7f1c) gives "00" rather than the next known version. DTLS
+// versions count down (0xfefc is DTLS 1.3), so for DTLS the newest known
+// version is the highest. EffectiveVersion keeps the newest known version for
+// reporting.
+func (s *ClientHelloSummary) ja4Version() uint16 {
+	if len(s.SupportedVersions) == 0 {
+		return s.EffectiveVersion
+	}
+	if s.Transport == 'd' {
+		best, bestRank := uint16(0), -1
+		for _, v := range s.SupportedVersions {
+			if r := tlsVersionRank(v); r > bestRank {
+				best, bestRank = v, r
+			}
+		}
+		return best
+	}
+	var best uint16
+	for _, v := range s.SupportedVersions {
+		if v > best {
+			best = v
+		}
+	}
+	return best
 }
 
 func (s *ClientHelloSummary) hashableExtensions() []uint16 {

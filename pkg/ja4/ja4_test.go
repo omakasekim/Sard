@@ -436,8 +436,10 @@ func TestClientHelloNonAlnumALPNAndIPSNI(t *testing.T) {
 		t.Errorf("expected IP-literal SNI not to be marked as domain")
 	}
 	ja4 := ch.ComputeJA4()
-	// t12i01039b (1 cipher, 3 exts: SNI, ALPN, 0x0017, ALPN="9b")
-	if !strings.HasPrefix(ja4, "t12i01039b_") {
+	// t12d01039b (1 cipher, 3 exts: SNI, ALPN, 0x0017, ALPN="9b"). The SNI
+	// extension is present, so part A has 'd' even though it holds an IP
+	// literal (JA4.md, "SNI"; see TestJA4SpecSNIExtensionPresenceGivesD).
+	if !strings.HasPrefix(ja4, "t12d01039b_") {
 		t.Errorf("unexpected JA4 prefix for IP SNI + binary ALPN: got %s", ja4)
 	}
 }

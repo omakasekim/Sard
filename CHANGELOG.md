@@ -5,6 +5,28 @@ All notable changes to Sard will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-22
+
+### Changed
+- **JA4 fingerprints change for some handshakes.** Part A now follows the JA4 specification (FoxIO-LLC/ja4,
+  `technical_details/JA4.md`) in two places:
+  - SNI field: `d` whenever the ClientHello carries the SNI extension (0x0000), whatever it holds. 0.4.0 and
+    earlier wrote `i` when the extension held an IP literal, an empty name or no `host_name` entry. Those
+    clients' fingerprints change from `..i..` to `..d..`. Clients without the extension still give `i`.
+  - Version field: the highest non-GREASE value of `supported_versions`, as the spec says. When that value is
+    unknown (for example a TLS 1.3 draft such as 0x7f1c), the field is now `00`; 0.4.0 fell back to the newest
+    known version or the legacy protocol version. DTLS keeps newest-first ordering (0xfefc, DTLS 1.3, is the
+    highest). `EffectiveVersion` and the reported TLS version are unchanged.
+- Handshakes with a domain name in SNI and only known versions keep the same fingerprint.
+
+### Added
+- `ComputeJA4RawOriginal` (JA4_ro: wire-order ciphers and extensions, unhashed), which the spec defines next to
+  JA4_r and JA4_o.
+- `spec_test.go`: conformance tests that quote JA4.md. They rebuild the spec's worked example and check JA4
+  `t13d1516h2_8daaf6152771_e5627efa2ab1`, JA4_o `t13d1516h2_acb858a92679_18f69afefd3d`, JA4_r and JA4_ro
+  verbatim, plus the SNI, version, ALPN (all eight hex-fallback examples), count, GREASE and empty-hash rules.
+  Sorting, GREASE removal, ALPN and counts already matched the spec.
+
 ## [0.4.0] - 2026-12-22
 
 ### Changed

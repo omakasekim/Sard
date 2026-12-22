@@ -116,6 +116,12 @@ sard -r capture.pcapng -filter-pq no
 sard -r capture.pcapng -filter-pq declined -report-json
 ```
 
+## 0.5.0 변경 사항
+
+- JA4가 FoxIO 명세(`technical_details/JA4.md`)를 따릅니다. SNI 확장이 있으면 IP 주소를 담고 있어도 `d`, 없을 때만 `i`입니다. 0.5.0 이전에는 IP SNI에 `i`를 썼으므로 해당 지문이 달라집니다.
+- 버전 필드는 `supported_versions`의 가장 높은 값입니다. 알 수 없는 값(예: TLS 1.3 드래프트)이면 `00`입니다.
+- `pkg/ja4/spec_test.go`가 명세의 예제(JA4, JA4_o, JA4_r, JA4_ro)를 그대로 검증합니다.
+
 ## 0.2.0 변경 사항
 
 - ServerHello 기반 JA4S, X.509 인증서 기반 JA4X 지문
