@@ -189,12 +189,14 @@ func main() {
 Micro-benchmarks on Apple M4 (`go test -bench . -benchmem -run xxx ./pkg/ja4/`, median of 3 runs):
 
 ```
-BenchmarkParseClientHello-10        170.4 ns/op     504 B/op    13 allocs/op
+BenchmarkParseClientHello-10        170.4 ns/op     500 B/op     8 allocs/op
 BenchmarkJA4Fingerprint-10          246.9 ns/op     304 B/op     3 allocs/op
 BenchmarkParseServerHelloJA4S-10    127.2 ns/op     152 B/op     3 allocs/op
 BenchmarkShannonEntropy-10          234.3 ns/op       0 B/op     0 allocs/op
-BenchmarkFastStreamingLoop-10        1701 ns/op    2315 B/op    39 allocs/op
+BenchmarkFastStreamingLoop-10        1701 ns/op    2422 B/op    36 allocs/op
 ```
+
+The B/op and allocs/op columns were re-measured for 0.4.0. The ns/op column is from the 0.2.0 run; it was not re-measured because the machine was heavily loaded.
 
 ## Verification & Supply Chain Safety
 
@@ -202,6 +204,7 @@ Run the complete test suite with Go's race detector enabled:
 
 ```bash
 go test -v -race ./...
+go test -run '^$' -fuzz FuzzClientHelloArenaDifferential -fuzztime 60s ./pkg/ja4
 ```
 
 Verify compliance with repository integrity and supply-chain policies:

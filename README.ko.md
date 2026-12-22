@@ -92,6 +92,7 @@ go build -o bin/sard ./cmd/sard
 ```bash
 python3 .github/scripts/repo_guard.py . --strict
 go test -v -race ./...
+go test -run '^$' -fuzz FuzzClientHelloArenaDifferential -fuzztime 60s ./pkg/ja4
 ```
 
 ## 0.3.0 변경 사항: 양자 내성 키 교환 탐지

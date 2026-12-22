@@ -5,6 +5,14 @@ All notable changes to Sard will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-22
+
+### Changed
+- `ParseClientHelloBody` carves its uint16 lists from two allocations instead of one per list: both cipher lists share one buffer, and the extension, supported-version, signature-algorithm, group and key-share lists share an arena sized by a pass over the extension headers. Each list is capped at its length, so appending to one never touches another. `BenchmarkParseClientHello` went from 13 to 8 allocations and 536 to 500 B per ClientHello; `BenchmarkFastStreamingLoop` from 41 to 36 allocations and 2469 to 2422 B per packet. Time per op could not be measured reliably (load average above 100 during the run). Parsed summaries are unchanged.
+
+### Added
+- `FuzzClientHelloArenaDifferential` checks the new parser against a verbatim copy of the 0.3.0 parser, field by field (nil versus empty slices included), seeded with the recorded OpenSSL 3.5 ClientHellos, and checks that appending to any returned list leaves the others intact. 6 million executions found no difference.
+
 ## [0.3.0] - 2026-12-20
 
 ### Added

@@ -170,8 +170,11 @@ func ParseClientHelloBody(ch []byte, recordVersion uint16, transport byte) (*Cli
 	}
 
 	numCiphers := cipherLen / 2
-	summary.CipherSuites = make([]uint16, 0, numCiphers)
-	summary.FilteredCiphers = make([]uint16, 0, numCiphers)
+	// Both cipher lists share one allocation; each is capped so an append to
+	// one can never run into the other.
+	cipherBuf := make([]uint16, 2*numCiphers)
+	summary.CipherSuites = cipherBuf[0:0:numCiphers]
+	summary.FilteredCiphers = cipherBuf[numCiphers : numCiphers : 2*numCiphers]
 
 	for i := 0; i < cipherLen; i += 2 {
 		c := binary.BigEndian.Uint16(ch[offset+i : offset+i+2])
@@ -214,6 +217,23 @@ func ParseClientHelloBody(ch []byte, recordVersion uint16, transport byte) (*Cli
 	}
 
 	extEnd := offset + extsLen
+	// Every remaining uint16 list is carved from one arena sized by a pass over
+	// the extension headers, so the extension loop does a single slice allocation.
+	// Lists are capped to their length once filled, so a later append (a repeated
+	// extension) reallocates instead of running into the next list.
+	numExts, listWords := 0, 0
+	for p := offset; p+4 <= extEnd; {
+		l := int(binary.BigEndian.Uint16(ch[p+2 : p+4]))
+		switch binary.BigEndian.Uint16(ch[p : p+2]) {
+		case ExtSupportedVersions, ExtSupportedAlgorithms, ExtSupportedGroups, ExtKeyShare:
+			listWords += l / 2
+		}
+		numExts++
+		p += 4 + l
+	}
+	arena := newU16Arena(2*numExts + listWords)
+	summary.Extensions = arena.reserve(numExts)
+	summary.FilteredExtensions = arena.reserve(numExts)
 	for offset+4 <= extEnd {
 		extType := binary.BigEndian.Uint16(ch[offset : offset+2])
 		extLength := int(binary.BigEndian.Uint16(ch[offset+2 : offset+4]))
@@ -283,6 +303,7 @@ func ParseClientHelloBody(ch []byte, recordVersion uint16, transport byte) (*Cli
 				if len(extData) >= 1+vLen {
 					bestRank := -1
 					var bestVer uint16
+					summary.SupportedVersions = arena.extend(summary.SupportedVersions, vLen/2)
 					for i := 1; i+1 < 1+vLen; i += 2 {
 						v := binary.BigEndian.Uint16(extData[i : i+2])
 						if IsGREASE(v) {
@@ -295,6 +316,7 @@ func ParseClientHelloBody(ch []byte, recordVersion uint16, transport byte) (*Cli
 							bestVer = v
 						}
 					}
+					summary.SupportedVersions = arena.seal(summary.SupportedVersions)
 					if bestRank >= 0 {
 						summary.EffectiveVersion = bestVer
 					}
@@ -305,6 +327,7 @@ func ParseClientHelloBody(ch []byte, recordVersion uint16, transport byte) (*Cli
 			if len(extData) >= 2 {
 				sigLen := int(binary.BigEndian.Uint16(extData[0:2]))
 				if len(extData) >= 2+sigLen {
+					summary.SignatureAlgorithms = arena.extend(summary.SignatureAlgorithms, sigLen/2)
 					for i := 2; i+1 < 2+sigLen; i += 2 {
 						sig := binary.BigEndian.Uint16(extData[i : i+2])
 						if IsGREASE(sig) {
@@ -313,6 +336,7 @@ func ParseClientHelloBody(ch []byte, recordVersion uint16, transport byte) (*Cli
 							summary.SignatureAlgorithms = append(summary.SignatureAlgorithms, sig)
 						}
 					}
+					summary.SignatureAlgorithms = arena.seal(summary.SignatureAlgorithms)
 				}
 			}
 
@@ -320,6 +344,7 @@ func ParseClientHelloBody(ch []byte, recordVersion uint16, transport byte) (*Cli
 			if len(extData) >= 2 {
 				grpLen := int(binary.BigEndian.Uint16(extData[0:2]))
 				if len(extData) >= 2+grpLen {
+					summary.SupportedGroups = arena.extend(summary.SupportedGroups, grpLen/2)
 					for i := 2; i+1 < 2+grpLen; i += 2 {
 						g := binary.BigEndian.Uint16(extData[i : i+2])
 						if IsGREASE(g) {
@@ -328,6 +353,7 @@ func ParseClientHelloBody(ch []byte, recordVersion uint16, transport byte) (*Cli
 							summary.SupportedGroups = append(summary.SupportedGroups, g)
 						}
 					}
+					summary.SupportedGroups = arena.seal(summary.SupportedGroups)
 				}
 			}
 
@@ -339,6 +365,7 @@ func ParseClientHelloBody(ch []byte, recordVersion uint16, transport byte) (*Cli
 				if end > len(extData) {
 					end = len(extData)
 				}
+				summary.KeyShareGroups = arena.extend(summary.KeyShareGroups, (end-2)/4)
 				for i := 2; i+4 <= end; {
 					g := binary.BigEndian.Uint16(extData[i : i+2])
 					kLen := int(binary.BigEndian.Uint16(extData[i+2 : i+4]))
@@ -350,6 +377,7 @@ func ParseClientHelloBody(ch []byte, recordVersion uint16, transport byte) (*Cli
 					}
 					i += 4 + kLen
 				}
+				summary.KeyShareGroups = arena.seal(summary.KeyShareGroups)
 			}
 
 		case ExtECPointFormats:
@@ -363,7 +391,63 @@ func ParseClientHelloBody(ch []byte, recordVersion uint16, transport byte) (*Cli
 		}
 	}
 
+	summary.Extensions = nilIfEmpty(summary.Extensions)
+	summary.FilteredExtensions = nilIfEmpty(summary.FilteredExtensions)
 	return summary, nil
+}
+
+// u16Arena hands out non-overlapping uint16 slices from one allocation.
+type u16Arena struct {
+	buf []uint16
+	pos int
+}
+
+func newU16Arena(n int) *u16Arena {
+	return &u16Arena{buf: make([]uint16, n)}
+}
+
+// reserve returns an empty slice with capacity n that no other list can reach.
+func (a *u16Arena) reserve(n int) []uint16 {
+	if n <= 0 {
+		return nil
+	}
+	if a.pos+n > len(a.buf) {
+		return make([]uint16, 0, n)
+	}
+	s := a.buf[a.pos : a.pos : a.pos+n]
+	a.pos += n
+	return s
+}
+
+// extend prepares list for up to n more appends. A list that already has
+// entries (a repeated extension) keeps its normal append behavior.
+func (a *u16Arena) extend(list []uint16, n int) []uint16 {
+	if len(list) > 0 || n <= 0 {
+		return list
+	}
+	if a.pos+n > len(a.buf) {
+		return nil
+	}
+	return a.buf[a.pos : a.pos : a.pos+n]
+}
+
+// seal caps list at its length and returns the unused tail to the arena when
+// list is the most recent carve. Empty lists become nil, as plain appends leave them.
+func (a *u16Arena) seal(list []uint16) []uint16 {
+	if len(list) == 0 {
+		return nil
+	}
+	if cap(list) > 0 && len(a.buf) > 0 && a.pos < len(a.buf) && &list[:cap(list)][0] == &a.buf[a.pos] {
+		a.pos += len(list)
+	}
+	return list[:len(list):len(list)]
+}
+
+func nilIfEmpty(s []uint16) []uint16 {
+	if len(s) == 0 {
+		return nil
+	}
+	return s
 }
 
 // ComputeJA4 generates the canonical JA4 fingerprint from a parsed ClientHello.
