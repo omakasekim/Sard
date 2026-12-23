@@ -1,8 +1,8 @@
 # Sard
 
-Wire-Speed PCAP Forensics & JA4 TLS Fingerprinting Daemon
+PCAP Forensics and JA4 TLS Fingerprinting
 
-Sard is a TLS session dissector, JA4 fingerprinting engine, and network forensics daemon written in pure Go with zero external dependencies. It parses raw network packet captures (PCAP/PCAPNG) and live network streams to extract cryptographic client fingerprints, calculate packet timing jitter, evaluate DGA Shannon entropy, and isolate anomalous or malicious connection flows.
+Sard is a TLS session dissector, JA4 fingerprinting engine and network forensics tool written in pure Go with zero external dependencies. It parses packet captures (PCAP/PCAPNG), from a file or piped in live (`tcpdump -U -w - | sard -r -`), to extract cryptographic client fingerprints, calculate packet timing jitter, evaluate DGA Shannon entropy, and isolate anomalous or malicious connection flows.
 
 ## Architecture
 
@@ -42,10 +42,10 @@ Sard is a TLS session dissector, JA4 fingerprinting engine, and network forensic
      |                                                             |
      v                                                             v
 +----+-----------------------------+  +----------------------------+----+
-| Procedure A: High-Throughput Wire|  | Procedure B: Deep Forensics     |
+| Procedure A: Fast Streaming      |  | Procedure B: Deep Forensics     |
 | (--mode=fast)                    |  | (--mode=deep)                   |
 | Zero-copy streaming             |  | Stateful 5-tuple flow tracking  |
-| ~590,000 ClientHello pkts/sec    |  | Timing jitter & inter-arrival   |
+| About 0.2 M ClientHellos/sec     |  | Timing jitter & inter-arrival   |
 | Raw JA4 extraction               |  | DGA Shannon entropy analysis    |
 | Direct stdout / NDJSON           |  | Heuristic threat scoring        |
 +----------------------------------+  +---------------------------------+
@@ -57,18 +57,28 @@ Sard is a TLS session dissector, JA4 fingerprinting engine, and network forensic
 2. RFC 8701 GREASE Filtering: Automatically filters out Generate Random Extensions And Sustain Extensibility (GREASE) values (`0x?a?a`) to ensure reproducible fingerprints across modern TLS stacks (BoringSSL, Chromium, Apple Network).
 3. Deterministic Sorting: Cipher suites and extensions are sorted in ascending hexadecimal order before hashing to yield canonical JA4 signatures.
 4. Memory Safety: All packet slicing relies on pre-validated bounds checking and slice sub-referencing; capture block and packet lengths are capped before any buffer is sized.
+5. Terminal Safety: SNI, ALPN and certificate names come from the network. The table shows their control characters escaped, so they cannot drive the terminal or forge lines.
 
 ## Dual Operational Procedures
 
 Sard provides two execution modes tailored to operational requirements:
 
-### 1. High-Throughput Wire Streaming (`--mode=fast`)
+### 1. Fast Streaming (`--mode=fast`)
 Optimized for packet ingestion, IDS sensor feeds, and packet tap appliances. Skips the deep-mode jitter, inter-arrival, and entropy analytics and emits parsed TLS fingerprints directly to stdout or NDJSON.
-- Throughput: about 590,000 ClientHello packets/sec on one Apple M4 core (`BenchmarkFastStreamingLoop`, ~1.7 µs/packet across 4,096 flows).
+- Throughput: about 0.2 million ClientHello packets/sec on one Apple M4 core of a busy machine (`BenchmarkFastStreamingLoop`, 4 to 9 µs/packet across 4,096 flows). The 0.2.0 run on a quiet machine gave 1.7 µs.
 - Memory: one flow and one session record is kept per distinct 5-tuple for the life of the run, so memory grows with the number of flows in the capture.
 
 ### 2. Deep Forensics & Threat Analytics (`--mode=deep`)
-Optimized for incident response, malware traffic analysis (MTA), and SOC telemetry. Reassembles 5-tuple TCP conversation flows, monitors inter-arrival packet timing jitter, computes sliding-window Shannon entropy on SNI hostnames to detect Domain Generation Algorithms (DGA), and flags anomalies (e.g. direct-IP TLS connections without SNI, low-cipher enumeration).
+Optimized for incident response, malware traffic analysis (MTA), and SOC telemetry. Reassembles 5-tuple TCP conversation flows, monitors inter-arrival packet timing jitter, computes the Shannon entropy of SNI hostnames to detect Domain Generation Algorithms (DGA), and flags anomalies (e.g. direct-IP TLS connections without SNI, low-cipher enumeration).
+
+## Scope and exit codes
+
+- TLS over TCP only. QUIC and DTLS are not decoded.
+- Link layers: Ethernet (with VLAN tags), Linux cooked (SLL, SLL2), BSD loopback and raw IP. Frames of any other type are skipped, and a warning says how many.
+- IP fragments after the first are skipped.
+- Exit code 0: the whole capture was read. 1: it could not be opened, is cut off or damaged, or the output could not be written. What was read before the damage is still reported, a message on stderr says so, and `-report-json` carries it as `capture_error`. 2: bad command line.
+- After a HelloRetryRequest both it and the final ServerHello are reported; the session keeps the final one.
+- The built-in fingerprints are values published by FoxIO or recorded from the named client. TLS stacks change, and unrelated programs can share a stack, so treat a match as a hint.
 
 ## JA4 conformance (0.5.0)
 
@@ -125,7 +135,7 @@ go build -o bin/sard ./cmd/sard
 ## CLI Usage
 
 ```bash
-# Analyze a PCAP capture in fast wire streaming mode
+# Analyze a PCAP capture in fast streaming mode
 ./bin/sard -r capture.pcap
 
 # Deep stateful forensics with structured NDJSON output
@@ -146,7 +156,7 @@ go build -o bin/sard ./cmd/sard
 | Flag | Default | Description |
 |---|---|---|
 | `-r <file>` | `""` | Path to PCAP capture file (use `-` for stdin) |
-| `--mode` | `fast` | Analysis procedure: `fast` (wire streaming) or `deep` (stateful forensics) |
+| `--mode` | `fast` | Analysis procedure: `fast` (streaming) or `deep` (stateful forensics) |
 | `--json` | `false` | Output events as newline-delimited JSON (NDJSON) |
 | `--alert` | `false` | Only emit flows with positive threat heuristic scores |
 | `-filter-sni` | `""` | Filter emitted events by SNI substring |
@@ -200,7 +210,7 @@ BenchmarkShannonEntropy-10          234.3 ns/op       0 B/op     0 allocs/op
 BenchmarkFastStreamingLoop-10        1701 ns/op    2422 B/op    36 allocs/op
 ```
 
-The B/op and allocs/op columns were re-measured for 0.4.0. The ns/op column is from the 0.2.0 run; it was not re-measured because the machine was heavily loaded.
+The B/op and allocs/op columns were re-measured for 0.4.0. The ns/op column is from the 0.2.0 run on a quiet machine. On a heavily loaded one (2026-12-24, load average 13 to 19) the lowest of three runs was 388, 430, 224, 554 and 5161 ns; the 0.5.0 code measured in turn with it gave 365, 418, 240, 490 and 4211 ns, so stream tracking may have become somewhat slower.
 
 ## Verification & Supply Chain Safety
 

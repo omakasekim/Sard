@@ -5,6 +5,39 @@ All notable changes to Sard will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+- The table printed SNI, ALPN and certificate names as they came from the network, so a packet could send escape
+  sequences to the terminal or forge lines. Control characters are now shown escaped.
+
+### Fixed
+- A read error in the middle of a capture made Sard loop for ever.
+- A capture that is cut off or damaged was reported as complete, with exit code 0; after a damaged record Sard went on
+  reading from the wrong position. It now stops there, reports what it has, says so on stderr and in `capture_error`,
+  and exits with 1.
+- Write errors on the output (a full disk) were ignored.
+- ClientHellos missed: data on a SYN (TCP Fast Open), and a new connection on a reused port when the old one's FIN is
+  not in the capture.
+- After a HelloRetryRequest the final ServerHello was never read, so the session's JA4S was that of the retry.
+- Later fragments of IPv4 packets were read as if they had a TCP header, which made up flows.
+- The stream eviction queue grew with every finished stream and could evict a newer stream on the same ports.
+- PCAP headers with frame check sequence bits in the link type were not recognised; PCAP-NG `if_tsoffset` was ignored.
+- Captures with an unsupported link layer gave an empty result without a word. A warning now counts the skipped frames.
+- Alerts with equal score and time came out in random order.
+- Signatures: the Go direct-IP pattern `t13i190900` could never match, because without SNI the extension count is 08.
+  The "Cobalt Strike / Java JSSE", curl and Python entries did not correspond to any published or reproducible
+  handshake and are gone.
+
+### Added
+- Signatures for Cobalt Strike 4.9.1, IcedID, SoftEther VPN, Python and Firefox as published by FoxIO, and for Go 1.27,
+  OpenSSL and Python as recorded from those clients.
+- Link types 108 (loopback), 228 and 229 (raw IPv4 and IPv6).
+
+### Changed
+- Capture input and output are buffered. With `-r -` each event is still written at once.
+- `-h` exits with 0. Extra arguments and unknown `-filter-category` values are errors.
+
 ## [0.5.0] - 2026-12-22
 
 ### Changed

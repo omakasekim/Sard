@@ -1,13 +1,18 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/omakasekim/Sard/pkg/ja4"
 )
@@ -75,6 +80,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "Error: unexpected argument %q (use -r <file>)\n", fs.Arg(0))
 		return 2
 	}
 
@@ -92,6 +104,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "", "yes", "no", "declined":
 	default:
 		fmt.Fprintf(stderr, "Error: invalid -filter-pq %q (expected 'yes', 'no' or 'declined')\n", *filterPQ)
+		return 1
+	}
+
+	switch ja4.SignatureCategory(strings.ToLower(*filterCategory)) {
+	case "", ja4.CategoryBenign, ja4.CategoryTool, ja4.CategoryScanner, ja4.CategorySuspicious, ja4.CategoryMalicious:
+	default:
+		fmt.Fprintf(stderr, "Error: invalid -filter-category %q (expected benign, tool, scanner, suspicious or malicious)\n", *filterCategory)
 		return 1
 	}
 
@@ -121,7 +140,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		reader = f
 	}
 
-	pcapReader, err := ja4.NewPCAPReader(reader)
+	pcapReader, err := ja4.NewPCAPReader(bufio.NewReaderSize(reader, 256<<10))
 	if err != nil {
 		fmt.Fprintf(stderr, "Error parsing capture stream: %v\n", err)
 		return 1
@@ -136,22 +155,41 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var certCount uint64
 	var threatCount uint64
 
-	tabular := !*jsonOutput && !*reportJSON
-	if tabular {
-		fmt.Fprintf(stdout, "Sard v%s starting [%s mode, %s format, %d signatures] on %s\n",
-			version, *mode, strings.ToUpper(pcapReader.Format), sigDB.Count(), *pcapPath)
-		fmt.Fprintf(stdout, "%-16s %-5s %-22s %-22s %-24s %-36s %s\n",
-			"TIMESTAMP", "TYPE", "SOURCE", "DESTINATION", "SNI / CN", "FINGERPRINT", "STATUS")
-		fmt.Fprintln(stdout, strings.Repeat("-", 155))
+	// Output is buffered. A capture on stdin may be live, so there each event is
+	// flushed at once.
+	out := bufio.NewWriterSize(stdout, 64<<10)
+	live := *pcapPath == "-"
+	finish := func(code int) int {
+		if err := out.Flush(); err != nil {
+			fmt.Fprintf(stderr, "Error writing output: %v\n", err)
+			return 1
+		}
+		return code
 	}
 
+	tabular := !*jsonOutput && !*reportJSON
+	if tabular {
+		fmt.Fprintf(out, "Sard v%s starting [%s mode, %s format, %d signatures] on %s\n",
+			version, *mode, strings.ToUpper(pcapReader.Format), sigDB.Count(), *pcapPath)
+		fmt.Fprintf(out, "%-16s %-5s %-22s %-22s %-24s %-36s %s\n",
+			"TIMESTAMP", "TYPE", "SOURCE", "DESTINATION", "SNI / CN", "FINGERPRINT", "STATUS")
+		fmt.Fprintln(out, strings.Repeat("-", 155))
+	}
+
+	var captureErr error
 	for {
 		pkt, err := pcapReader.NextPacket()
+		if err == io.EOF {
+			break
+		}
 		if err != nil {
-			if err == io.EOF || err == io.ErrUnexpectedEOF {
-				break
+			// Past a damaged record the position in the file is unknown, so
+			// reading on would only produce garbage.
+			captureErr = err
+			if err == io.ErrUnexpectedEOF {
+				captureErr = errors.New("the file is cut off in the middle of a packet")
 			}
-			continue
+			break
 		}
 
 		packetCount++
@@ -209,38 +247,67 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 					Jitter:             ev.Jitter,
 				}
 				line, _ := json.Marshal(outEvt)
-				fmt.Fprintln(stdout, string(line))
+				fmt.Fprintln(out, string(line))
 			} else {
-				printTabularEvent(stdout, ev)
+				printTabularEvent(out, ev)
+			}
+		}
+		if live && len(events) > 0 {
+			if err := out.Flush(); err != nil {
+				break // finish reports it
 			}
 		}
 	}
 
 	elapsed := time.Since(start)
+	exitCode := 0
+	if captureErr != nil {
+		fmt.Fprintf(stderr, "Error: capture ended early after %d TCP packets: %v\n", packetCount, captureErr)
+		exitCode = 1
+	}
+	for link, n := range pcapReader.Unsupported {
+		fmt.Fprintf(stderr, "Warning: skipped %d frames with unsupported link-layer type %d\n", n, link)
+	}
 
 	if *reportJSON {
 		report := engine.GenerateReport(pcapReader.Format, elapsed)
 		filterReport(report, *filterSNI, *filterJA4, *filterJA4S, *filterCategory, *alertOnly, *filterPQ)
-		enc := json.NewEncoder(stdout)
+		if captureErr != nil {
+			report.CaptureError = captureErr.Error()
+		}
+		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(report); err != nil {
 			fmt.Fprintf(stderr, "Error encoding JSON report: %v\n", err)
 			return 1
 		}
-		return 0
+		return finish(exitCode)
 	}
 
 	if tabular {
-		fmt.Fprintln(stdout, strings.Repeat("-", 155))
+		fmt.Fprintln(out, strings.Repeat("-", 155))
 		rate := float64(packetCount) / elapsed.Seconds()
 		if elapsed.Seconds() == 0 {
 			rate = float64(packetCount)
 		}
-		fmt.Fprintf(stdout, "Analysis complete in %s: %d packets (%.1f pkt/s), %d ClientHellos, %d ServerHellos, %d Certificates, %d threat events\n",
+		fmt.Fprintf(out, "Analysis complete in %s: %d packets (%.1f pkt/s), %d ClientHellos, %d ServerHellos, %d Certificates, %d threat events\n",
 			elapsed.Round(time.Millisecond), packetCount, rate, chCount, shCount, certCount, threatCount)
 	}
 
-	return 0
+	return finish(exitCode)
+}
+
+// printable makes text from the network safe for a terminal: control and
+// invalid characters are shown escaped, so a hostile SNI cannot move the
+// cursor, change colours or add lines to the table.
+func printable(s string) string {
+	for _, r := range s {
+		if r == utf8.RuneError || !unicode.IsPrint(r) {
+			q := strconv.QuoteToGraphic(s)
+			return q[1 : len(q)-1]
+		}
+	}
+	return s
 }
 
 func matchesFilters(ev ja4.ForensicEvent, sniFilter, ja4Filter, ja4sFilter, catFilter string, alertOnly bool) bool {
@@ -352,8 +419,9 @@ func printTabularEvent(w io.Writer, ev ja4.ForensicEvent) {
 	if label == "" {
 		label = "<none>"
 	}
-	if len(label) > 23 {
-		label = label[:20] + "..."
+	label = printable(label)
+	if r := []rune(label); len(r) > 23 {
+		label = string(r[:20]) + "..."
 	}
 
 	status := "CLEAN"
@@ -384,5 +452,5 @@ func printTabularEvent(w io.Writer, ev ja4.ForensicEvent) {
 	}
 
 	fmt.Fprintf(w, "%-16s %-5s %-22s %-22s %-24s %-36s %s\n",
-		tsStr, typeTag, ev.Src, ev.Dst, label, fp, status)
+		tsStr, typeTag, ev.Src, ev.Dst, label, printable(fp), printable(status))
 }

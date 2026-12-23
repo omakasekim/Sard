@@ -276,7 +276,10 @@ type FingerprintCount struct {
 
 // ForensicReport summarizes an entire capture analysis run in structured JSON form.
 type ForensicReport struct {
-	CaptureFormat    string  `json:"capture_format"`
+	CaptureFormat string `json:"capture_format"`
+	// CaptureError is set when the capture ended early: a cut-off or damaged file, or a read error. The rest of
+	// the report covers what came before.
+	CaptureError     string  `json:"capture_error,omitempty"`
 	Mode             string  `json:"mode"`
 	DurationMs       float64 `json:"duration_ms"`
 	TotalPackets     uint64  `json:"total_packets"`
@@ -539,7 +542,7 @@ func (fe *ForensicsEngine) ProcessPacketEvent(pkt *Packet) (*FlowRecord, []Foren
 			sess.JA4S = ja4sFP
 			sess.TLSVersion = tlsVer
 			sess.SelectedCipher = cipherHex
-			sess.HelloRetryRequest = sh.IsHelloRetryRequest
+			sess.HelloRetryRequest = sess.HelloRetryRequest || sh.IsHelloRetryRequest
 			kxName, kxKind, kxPQ := serverKeyExchange(sh)
 			sess.KeyExchange, sess.KeyExchangeKind, sess.PostQuantum = kxName, kxKind, kxPQ
 			if sh.ALPN != "" {
@@ -881,7 +884,7 @@ func (fe *ForensicsEngine) GenerateReport(captureFormat string, elapsed time.Dur
 		if alerts[i].ThreatScore != alerts[j].ThreatScore {
 			return alerts[i].ThreatScore > alerts[j].ThreatScore
 		}
-		return alerts[i].FirstSeen.Before(alerts[j].FirstSeen)
+		return sessionLess(alerts[i], alerts[j])
 	})
 
 	if len(sigHits) == 0 {
@@ -939,15 +942,17 @@ func (fe *ForensicsEngine) rankFingerprints(sigType string, counts map[string]in
 }
 
 func sortSessionsDeterministic(list []*SessionRecord) {
-	sort.Slice(list, func(i, j int) bool {
-		if !list[i].FirstSeen.Equal(list[j].FirstSeen) {
-			return list[i].FirstSeen.Before(list[j].FirstSeen)
-		}
-		if list[i].Client != list[j].Client {
-			return list[i].Client < list[j].Client
-		}
-		return list[i].Server < list[j].Server
-	})
+	sort.Slice(list, func(i, j int) bool { return sessionLess(list[i], list[j]) })
+}
+
+func sessionLess(a, b *SessionRecord) bool {
+	if !a.FirstSeen.Equal(b.FirstSeen) {
+		return a.FirstSeen.Before(b.FirstSeen)
+	}
+	if a.Client != b.Client {
+		return a.Client < b.Client
+	}
+	return a.Server < b.Server
 }
 
 func boolPtr(b bool) *bool { return &b }

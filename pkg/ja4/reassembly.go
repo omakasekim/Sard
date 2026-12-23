@@ -19,6 +19,9 @@ type tcpSegment struct {
 
 type tcpStream struct {
 	hasSeq        bool
+	synSeq        uint32 // sequence number of the SYN, if sawSYN
+	sawSYN        bool
+	afterRetry    bool // the last message was a HelloRetryRequest
 	nextSeq       uint32
 	done          bool
 	seenBytes     int
@@ -29,11 +32,16 @@ type tcpStream struct {
 	unanchored    []tcpSegment
 }
 
+type streamRef struct {
+	key    FlowKey
+	stream *tcpStream
+}
+
 // StreamReassembler performs bounded, sequence-ordered TCP stream reassembly
 // specifically targeting TLS handshake records (ClientHello, ServerHello, Certificate).
 type StreamReassembler struct {
 	streams        map[FlowKey]*tcpStream
-	order          []FlowKey
+	order          []streamRef // creation order; entries of deleted streams linger until compacted
 	maxStreamBytes int
 	maxStreams     int
 }
@@ -75,6 +83,11 @@ func (sr *StreamReassembler) Feed(key FlowKey, pkt *Packet) []HandshakeMessage {
 	}
 
 	stream, exists := sr.streams[key]
+	if exists && isSYN && stream.hasSeq && !(stream.sawSYN && stream.synSeq == pkt.SeqNum) {
+		// A new connection on reused ports, not a repeated SYN.
+		delete(sr.streams, key)
+		stream, exists = nil, false
+	}
 
 	// Fast path for stateless synthetic packets (SeqNum == 0, no prior stream state,
 	// complete TLS handshake record(s) in a single packet).
@@ -96,7 +109,7 @@ func (sr *StreamReassembler) Feed(key FlowKey, pkt *Packet) []HandshakeMessage {
 		sr.evictIfNeeded()
 		stream = &tcpStream{}
 		sr.streams[key] = stream
-		sr.order = append(sr.order, key)
+		sr.order = append(sr.order, streamRef{key, stream})
 	}
 
 	if isSYN {
@@ -104,12 +117,24 @@ func (sr *StreamReassembler) Feed(key FlowKey, pkt *Packet) []HandshakeMessage {
 		if !stream.hasSeq {
 			stream.hasSeq = true
 			stream.nextSeq = pkt.SeqNum + 1
+			stream.sawSYN = true
+			stream.synSeq = pkt.SeqNum
+			// Segments captured ahead of the SYN.
+			pending := stream.unanchored
+			stream.unanchored = nil
+			for _, seg := range pending {
+				stream.insertSequenced(seg.seq, seg.data, sr.maxStreamBytes)
+			}
 		}
 	}
 
 	var msgs []HandshakeMessage
 	if !stream.done && len(pkt.Payload) > 0 {
-		sr.ingestPayload(stream, pkt.SeqNum, pkt.Payload)
+		seq := pkt.SeqNum
+		if isSYN {
+			seq++ // data on a SYN (TCP Fast Open) starts one past the SYN
+		}
+		sr.ingestPayload(stream, seq, pkt.Payload)
 		msgs = sr.drainTLS(stream)
 	}
 
@@ -121,14 +146,24 @@ func (sr *StreamReassembler) Feed(key FlowKey, pkt *Packet) []HandshakeMessage {
 }
 
 func (sr *StreamReassembler) evictIfNeeded() {
-	if len(sr.streams) < sr.maxStreams {
-		return
+	if len(sr.order) >= 2*sr.maxStreams {
+		live := sr.order[:0]
+		for _, ref := range sr.order {
+			if sr.streams[ref.key] == ref.stream {
+				live = append(live, ref)
+			}
+		}
+		clear(sr.order[len(live):])
+		sr.order = live
 	}
 	// Evict oldest tracked stream(s) to enforce memory ceiling.
 	for len(sr.order) > 0 && len(sr.streams) >= sr.maxStreams {
 		oldest := sr.order[0]
+		sr.order[0] = streamRef{}
 		sr.order = sr.order[1:]
-		delete(sr.streams, oldest)
+		if sr.streams[oldest.key] == oldest.stream {
+			delete(sr.streams, oldest.key)
+		}
 	}
 }
 
@@ -252,6 +287,12 @@ func (sr *StreamReassembler) drainTLS(s *tcpStream) []HandshakeMessage {
 	// Layer 1: Drain complete TLS Handshake (0x16) records from rawBuf into hsBuf.
 	for len(s.rawBuf) >= 5 {
 		recType := s.rawBuf[0]
+		if recType == RecordTypeChangeCipherSpec && s.afterRetry && len(s.rawBuf) >= 6 && s.rawBuf[4] == 1 {
+			// A server sends this dummy record between its HelloRetryRequest and
+			// the real ServerHello (RFC 8446, D.4).
+			s.rawBuf = append(s.rawBuf[:0], s.rawBuf[6:]...)
+			continue
+		}
 		if recType != RecordTypeHandshake {
 			if recType == RecordTypeChangeCipherSpec || recType == RecordTypeAlert || recType == RecordTypeApplicationData {
 				// Plaintext handshake phase has concluded; drain any remaining handshake messages
@@ -281,6 +322,7 @@ func (sr *StreamReassembler) drainTLS(s *tcpStream) []HandshakeMessage {
 			s.recordVersion = recVer
 		}
 		s.hsBuf = append(s.hsBuf, s.rawBuf[5:totalRec]...)
+		s.afterRetry = isHelloRetryRequest(s.hsBuf)
 		if totalRec == len(s.rawBuf) {
 			s.rawBuf = s.rawBuf[:0]
 		} else {
@@ -295,6 +337,13 @@ func (sr *StreamReassembler) drainTLS(s *tcpStream) []HandshakeMessage {
 		s.markDone()
 	}
 	return msgs
+}
+
+// isHelloRetryRequest reports whether buf is exactly one HelloRetryRequest.
+func isHelloRetryRequest(buf []byte) bool {
+	return len(buf) >= 38 && buf[0] == HandshakeTypeServerHello &&
+		len(buf) == 4+(int(buf[1])<<16|int(buf[2])<<8|int(buf[3])) &&
+		[32]byte(buf[6:38]) == helloRetryRequestRandom
 }
 
 func drainHandshakeMessages(s *tcpStream) []HandshakeMessage {

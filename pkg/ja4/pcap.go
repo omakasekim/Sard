@@ -38,6 +38,7 @@ const (
 	PCAPNGOptEndOfOpt         uint16 = 0
 	PCAPNGOptIfName           uint16 = 2
 	PCAPNGOptIfTSResol        uint16 = 9
+	PCAPNGOptIfTSOffset       uint16 = 14
 	maxPCAPNGBlockLen                = 16 * 1024 * 1024
 	maxClassicPCAPPacketBytes        = 262144
 
@@ -46,7 +47,10 @@ const (
 	LinkTypeEthernet  = 1
 	LinkTypeRawIP     = 12
 	LinkTypeRawIPAlt  = 101
+	LinkTypeLoop      = 108
 	LinkTypeLinuxSLL  = 113
+	LinkTypeIPv4      = 228
+	LinkTypeIPv6      = 229
 	LinkTypeLinuxSLL2 = 276
 
 	EtherTypeIPv4 = 0x0800
@@ -90,6 +94,7 @@ type PCAPNGInterface struct {
 	LinkType uint32
 	SnapLen  uint32
 	TSResol  uint8 // Raw if_tsresol option value; default 6 (10^-6 s)
+	TSOffset int64 // if_tsoffset: seconds to add to every timestamp
 }
 
 // PCAPReader provides streaming access to packet records in classic PCAP and PCAP-NG captures.
@@ -103,6 +108,10 @@ type PCAPReader struct {
 	interfaces []PCAPNGInterface
 	packetBuf  []byte
 	headerBuf  [16]byte
+
+	// Unsupported counts the frames skipped because Sard cannot read their link
+	// layer, by link type.
+	Unsupported map[uint32]uint64
 }
 
 // NewPCAPReader initializes a streaming capture reader, auto-detecting classic PCAP
@@ -158,7 +167,8 @@ func NewPCAPReader(r io.Reader) (*PCAPReader, error) {
 	}
 
 	snapLen := order.Uint32(restHdr[12:16])
-	linkType := order.Uint32(restHdr[16:20])
+	// The upper bits carry the frame check sequence length, not the type.
+	linkType := order.Uint32(restHdr[16:20]) & 0x03ffffff
 
 	return &PCAPReader{
 		r:         r,
@@ -335,6 +345,9 @@ func (pr *PCAPReader) nextPCAPNGPacket() (*Packet, error) {
 			iface := pr.interfaces[ifaceID]
 			rawTS := (uint64(tsHigh) << 32) | uint64(tsLow)
 			ts := decodePCAPNGTimestamp(rawTS, iface.TSResol)
+			if iface.TSOffset != 0 {
+				ts = time.Unix(ts.Unix()+iface.TSOffset, int64(ts.Nanosecond()))
+			}
 
 			pkt, err := pr.dissect(body[20:20+capLen], ts, iface.LinkType, ifaceID)
 			if err != nil {
@@ -387,6 +400,10 @@ func (pr *PCAPReader) parseIDBOptions(opts []byte, iface *PCAPNGInterface) {
 		case PCAPNGOptIfTSResol:
 			if len(val) >= 1 {
 				iface.TSResol = val[0]
+			}
+		case PCAPNGOptIfTSOffset:
+			if len(val) == 8 {
+				iface.TSOffset = int64(pr.order.Uint64(val))
 			}
 		}
 		padded := (optLen + 3) &^ 3
@@ -507,7 +524,7 @@ func (pr *PCAPReader) dissect(raw []byte, ts time.Time, linkType uint32, ifaceID
 		}
 		ipData = raw[20:]
 
-	case LinkTypeNull:
+	case LinkTypeNull, LinkTypeLoop:
 		if len(raw) < 4 {
 			return nil, ErrTruncatedPacket
 		}
@@ -518,10 +535,14 @@ func (pr *PCAPReader) dissect(raw []byte, ts time.Time, linkType uint32, ifaceID
 		}
 		ipData = raw[4:]
 
-	case LinkTypeRawIP, LinkTypeRawIPAlt:
+	case LinkTypeRawIP, LinkTypeRawIPAlt, LinkTypeIPv4, LinkTypeIPv6:
 		ipData = raw
 
 	default:
+		if pr.Unsupported == nil {
+			pr.Unsupported = make(map[uint32]uint64)
+		}
+		pr.Unsupported[linkType]++
 		return nil, ErrUnsupportedLink
 	}
 
@@ -546,6 +567,9 @@ func (pr *PCAPReader) dissect(raw []byte, ts time.Time, linkType uint32, ifaceID
 		totalLen := int(binary.BigEndian.Uint16(ipData[2:4]))
 		if totalLen >= ihl && totalLen <= len(ipData) {
 			ipData = ipData[:totalLen]
+		}
+		if binary.BigEndian.Uint16(ipData[6:8])&0x1fff != 0 {
+			return nil, ErrUnsupportedNetwork // a later fragment has no TCP header
 		}
 		protocol = ipData[9]
 		srcIP = make(net.IP, 4)
