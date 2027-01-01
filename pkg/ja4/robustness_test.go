@@ -208,3 +208,25 @@ func TestSYNBehindItsData(t *testing.T) {
 		}
 	}
 }
+
+// Names and values as in OpenSSL's tls1.h.
+func TestWeakCipherSuitesWithPSKAndAnonymousKeys(t *testing.T) {
+	for name, c := range map[string]uint16{
+		"PSK_WITH_NULL_SHA": 0x002c, "RSA_PSK_WITH_NULL_SHA384": 0x00b9, "ECDHE_PSK_WITH_NULL_SHA256": 0xc03a,
+		"PSK_WITH_RC4_128_SHA": 0x008a, "ECDHE_PSK_WITH_RC4_128_SHA": 0xc033,
+		"DHE_PSK_WITH_3DES_EDE_CBC_SHA": 0x008f, "SRP_SHA_RSA_WITH_3DES_EDE_CBC_SHA": 0xc01b,
+		"ADH_WITH_CAMELLIA_128_CBC_SHA": 0x0046, "ADH_WITH_SEED_SHA": 0x009b, "DH_anon_WITH_ARIA_256_GCM_SHA384": 0xc05b,
+	} {
+		if !IsWeakCipherSuite(c) {
+			t.Errorf("%s (0x%04x) is not reported as weak", name, c)
+		}
+	}
+	for name, c := range map[string]uint16{
+		"PSK_WITH_AES_128_CBC_SHA": 0x008c, "RSA_WITH_SEED_SHA": 0x0096, "RSA_WITH_CAMELLIA_128_CBC_SHA": 0x0041,
+		"ECDHE_PSK_WITH_AES_128_CBC_SHA": 0xc035, "AES_128_GCM_SHA256": 0x1301,
+	} {
+		if IsWeakCipherSuite(c) {
+			t.Errorf("%s (0x%04x) is reported as weak", name, c)
+		}
+	}
+}

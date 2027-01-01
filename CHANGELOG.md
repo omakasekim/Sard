@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A capture cut off right behind a packet or block header was still reported as complete, with exit code 0.
 - A SYN that stands behind the first data segment in the capture was taken for a new connection, so the ClientHello
   was lost or reported twice.
+- NULL, RC4 and 3DES suites with PSK, SRP or Kerberos keys and the anonymous Camellia, SEED and ARIA suites were not
+  reported as weak (48 suites).
 
 ## [0.6.0] - 2026-12-24
 
