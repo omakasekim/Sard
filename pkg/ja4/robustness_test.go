@@ -187,3 +187,24 @@ func TestBuiltinSignaturesMatchRealClients(t *testing.T) {
 		}
 	}
 }
+
+// A capture merged from several queues can hold the SYN behind the first data.
+// It was taken for a new connection: the ClientHello was lost, or counted twice.
+func TestSYNBehindItsData(t *testing.T) {
+	ch := buildSyntheticClientHello("late.example", "h2", true, []uint16{0x1301, 0x1302, 0x1303}, nil)
+	syn := tcpPacket(1000, TCPFlagSYN, nil)
+	for name, packets := range map[string][]*Packet{
+		"split":    {tcpPacket(1001, TCPFlagACK, ch[:50]), syn, tcpPacket(1051, TCPFlagACK, ch[50:])},
+		"repeated": {tcpPacket(1001, TCPFlagACK, ch), syn, tcpPacket(1001, TCPFlagACK, ch)},
+	} {
+		fe := NewForensicsEngine("fast")
+		found := 0
+		for _, p := range packets {
+			_, ev := fe.ProcessPacketEvent(p)
+			found += countType(ev, EventClientHello)
+		}
+		if found != 1 {
+			t.Errorf("%s: found %d ClientHellos, want 1", name, found)
+		}
+	}
+}

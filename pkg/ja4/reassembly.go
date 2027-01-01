@@ -19,9 +19,8 @@ type tcpSegment struct {
 
 type tcpStream struct {
 	hasSeq        bool
-	synSeq        uint32 // sequence number of the SYN, if sawSYN
-	sawSYN        bool
-	afterRetry    bool // the last message was a HelloRetryRequest
+	synSeq        uint32 // sequence number of the SYN; without one, of the byte before the first segment
+	afterRetry    bool   // the last message was a HelloRetryRequest
 	nextSeq       uint32
 	done          bool
 	seenBytes     int
@@ -83,8 +82,9 @@ func (sr *StreamReassembler) Feed(key FlowKey, pkt *Packet) []HandshakeMessage {
 	}
 
 	stream, exists := sr.streams[key]
-	if exists && isSYN && stream.hasSeq && !(stream.sawSYN && stream.synSeq == pkt.SeqNum) {
-		// A new connection on reused ports, not a repeated SYN.
+	if exists && isSYN && stream.hasSeq && stream.synSeq != pkt.SeqNum {
+		// A new connection on reused ports, not a repeated SYN or one that
+		// stands behind its data in the capture.
 		delete(sr.streams, key)
 		stream, exists = nil, false
 	}
@@ -117,7 +117,6 @@ func (sr *StreamReassembler) Feed(key FlowKey, pkt *Packet) []HandshakeMessage {
 		if !stream.hasSeq {
 			stream.hasSeq = true
 			stream.nextSeq = pkt.SeqNum + 1
-			stream.sawSYN = true
 			stream.synSeq = pkt.SeqNum
 			// Segments captured ahead of the SYN.
 			pending := stream.unanchored
@@ -187,6 +186,7 @@ func (sr *StreamReassembler) ingestPayload(s *tcpStream, seq uint32, payload []b
 		if looksLikeTLSHandshakeRecord(payload) {
 			s.hasSeq = true
 			s.nextSeq = seq
+			s.synSeq = seq - 1
 			s.appendInOrder(payload, sr.maxStreamBytes)
 			// Promote any previously held unanchored segments that follow this sequence number.
 			if len(s.unanchored) > 0 {
