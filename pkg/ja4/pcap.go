@@ -250,7 +250,7 @@ func (pr *PCAPReader) nextClassicPacket() (*Packet, error) {
 		}
 
 		raw := pr.packetBuf[:inclLen]
-		if _, err := io.ReadFull(pr.r, raw); err != nil {
+		if err := readRest(pr.r, raw); err != nil {
 			return nil, err
 		}
 
@@ -280,7 +280,7 @@ func (pr *PCAPReader) nextPCAPNGPacket() (*Packet, error) {
 		// SHB block type is palindromic (0x0a0d0d0a) and may change section endianness.
 		if binary.BigEndian.Uint32(blkHdr[0:4]) == PCAPNGBlockSHB {
 			var bom [4]byte
-			if _, err := io.ReadFull(pr.r, bom[:]); err != nil {
+			if err := readRest(pr.r, bom[:]); err != nil {
 				return nil, err
 			}
 			if err := pr.finishSHB(blkHdr[4:8], bom[:]); err != nil {
@@ -300,7 +300,7 @@ func (pr *PCAPReader) nextPCAPNGPacket() (*Packet, error) {
 			pr.packetBuf = make([]byte, bodyAndTrailerLen)
 		}
 		buf := pr.packetBuf[:bodyAndTrailerLen]
-		if _, err := io.ReadFull(pr.r, buf); err != nil {
+		if err := readRest(pr.r, buf); err != nil {
 			return nil, err
 		}
 
@@ -463,6 +463,16 @@ func decodePCAPNGTimestamp(raw uint64, tsResol uint8) time.Time {
 	secs := float64(raw) / math.Exp2(float64(exp))
 	whole, frac := math.Modf(secs)
 	return time.Unix(int64(whole), int64(frac*1e9))
+}
+
+// readRest reads the part of a record that its header announced. A capture that
+// ends right behind the header is cut off, not complete.
+func readRest(r io.Reader, buf []byte) error {
+	_, err := io.ReadFull(r, buf)
+	if err == io.EOF {
+		return io.ErrUnexpectedEOF
+	}
+	return err
 }
 
 func discardExact(r io.Reader, n int) error {

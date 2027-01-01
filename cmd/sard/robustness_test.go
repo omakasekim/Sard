@@ -99,3 +99,25 @@ func TestTableEscapesControlCharacters(t *testing.T) {
 		}
 	}
 }
+
+// A capture that ends right behind a record header was reported as complete.
+func TestCaptureCutBehindRecordHeader(t *testing.T) {
+	ng := buildTestPCAPNGCapture(t)
+	classic := []byte{0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 1, 0, 0, 0}
+	record := []byte{1, 0, 0, 0, 0, 0, 0, 0, 60, 0, 0, 0, 60, 0, 0, 0}
+	for name, c := range map[string]struct {
+		in   []byte
+		code int
+	}{
+		"pcap":              {append(classic[:len(classic):len(classic)], record...), 1},
+		"pcapng block":      {append(ng[:len(ng):len(ng)], 6, 0, 0, 0, 120, 0, 0, 0), 1},
+		"pcapng section":    {append(ng[:len(ng):len(ng)], 0x0a, 0x0d, 0x0d, 0x0a, 28, 0, 0, 0), 1},
+		"pcap, no packets":  {classic, 0},
+		"pcapng, all of it": {ng, 0},
+	} {
+		code, stderr := runWithin(t, []string{"-r", "-", "-report-json"}, bytes.NewReader(c.in), io.Discard)
+		if code != c.code || (code == 1) != strings.Contains(stderr, "cut off") {
+			t.Errorf("%s: exit %d, stderr %q", name, code, stderr)
+		}
+	}
+}
