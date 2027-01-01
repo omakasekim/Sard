@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -317,5 +318,17 @@ func TestCLINDJSONAndReportJSONWithPCAPNG(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "PCAPNG format") || !strings.Contains(stdout.String(), "ALERT(") {
 		t.Errorf("unexpected tabular output:\n%s", stdout.String())
+	}
+}
+
+// The 0.6.0 release still called itself 0.5.0.
+func TestVersionMatchesChangelog(t *testing.T) {
+	data, err := os.ReadFile("../../CHANGELOG.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^## \[(\d[^\]]*)\]`).FindSubmatch(data)
+	if m == nil || string(m[1]) != version {
+		t.Fatalf("version is %s, the newest CHANGELOG release is %q", version, m)
 	}
 }

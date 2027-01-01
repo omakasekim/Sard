@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   was lost or reported twice.
 - NULL, RC4 and 3DES suites with PSK, SRP or Kerberos keys and the anonymous Camellia, SEED and ARIA suites were not
   reported as weak (48 suites).
+- `--version`, `-h` and the table header said 0.5.0 in the 0.6.0 release.
 
 ## [0.6.0] - 2026-12-24
 

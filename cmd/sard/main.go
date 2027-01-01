@@ -17,7 +17,7 @@ import (
 	"github.com/omakasekim/Sard/pkg/ja4"
 )
 
-const version = "0.5.0"
+const version = "0.6.0"
 
 type JSONEvent struct {
 	EventType          string                `json:"event_type"`
